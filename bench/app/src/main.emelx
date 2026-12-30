@@ -1,0 +1,196 @@
+# Calyx in js-framework-benchmark (keyed).
+
+import Calyx
+import Calyx.Html.{div, h1, table, tbody, td, tr}
+import Calyx.{Attribute, Element, Named, Node, On, ReactiveState, each, part, row, show, text}
+import Std.State.{State}
+
+type Row(id: Int, label: String) derive Eq
+
+const ADJECTIVES = [
+  "pretty",
+  "large",
+  "big",
+  "small",
+  "tall",
+  "short",
+  "long",
+  "handsome",
+  "plain",
+  "quaint",
+  "clean",
+  "elegant",
+  "easy",
+  "angry",
+  "crazy",
+  "helpful",
+  "mushy",
+  "odd",
+  "unsightly",
+  "adorable",
+  "important",
+  "inexpensive",
+  "cheap",
+  "expensive",
+  "fancy",
+]
+
+const COLOURS = [
+  "red",
+  "yellow",
+  "blue",
+  "green",
+  "pink",
+  "brown",
+  "purple",
+  "brown",
+  "white",
+  "black",
+  "orange",
+]
+
+const NOUNS = [
+  "table",
+  "chair",
+  "house",
+  "bbq",
+  "desk",
+  "car",
+  "pony",
+  "cookie",
+  "sandwich",
+  "burger",
+  "pizza",
+  "mouse",
+  "keyboard",
+]
+
+fn word(words: List[String], n: Int) -> String {
+  List.get(words, n % List.length(words)) |> Option.or("")
+}
+
+## `count` rows from `id`, with labels that follow from `id`.
+fn build(id: Int, count: Int) -> List[Row] {
+  List.map(List.range(id, id + count), |id| {
+    n = (id * 7919) % 104729
+    Row(id:, label: "#{word(ADJECTIVES, n)} #{word(COLOURS, n / 25)} #{word(NOUNS, n / 275)}")
+  })
+}
+
+fn link[V: Immediate, H](
+  on_click: fn() -> (fn() -> () fails {} uses { H }) fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "a", attributes: [On("click", || pressed(on_click()))], children:)
+}
+
+fn pressed[H](f: fn() -> () fails {} uses { H }) -> (fn(String) -> () fails {} uses { H }) {
+  |_| f()
+}
+
+fn cross[V: Immediate, H]() -> Node[V, H] {
+  Element(
+    tag: "span",
+    attributes: [Named("class", || "glyphicon glyphicon-remove"), Named("aria-hidden", || "true")],
+    children: [],
+  )
+}
+
+fn action[V: Immediate, H](
+  id: fn() -> String fails {} uses { V },
+  on_click: fn() -> (fn() -> () fails {} uses { H }) fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  <div class="col-sm-6 smallpad">
+    {Element(
+      tag: "button",
+      attributes: [
+        Named("type", || "button"),
+        Named("class", || "btn btn-primary btn-block"),
+        Named("id", id),
+        On("click", || pressed(on_click())),
+      ],
+      children:,
+    )}
+  </div>
+}
+
+fn app[V: Immediate, H]() -> Node[V, H] {
+  part(|| {
+    scoped with rows = ReactiveState([]), selected = ReactiveState(0), next = State(1)
+    more = |count| {
+      id = next.get()
+      next.set(id + count)
+      build(id, count)
+    }
+    show(
+      <div class="container">
+        <div class="jumbotron">
+          <div class="row">
+            <div class="col-md-6"><h1 class="">Calyx</h1></div>
+            <div class="col-md-6">
+              <div class="row">
+                <action id="run" on_click={|| rows.set(more(1000))}>Create 1,000 rows</action>
+                <action id="runlots" on_click={|| rows.set(more(10000))}>Create 10,000 rows</action>
+                <action
+                  id="add"
+                  on_click={|| rows.set(List.append(rows.get(), more(1000)))}
+                >Append 1,000 rows</action>
+                <action
+                  id="update"
+                  on_click={|| rows.update(every_tenth)}
+                >Update every 10th row</action>
+                <action id="clear" on_click={|| rows.set([])}>Clear</action>
+                <action id="swaprows" on_click={|| rows.update(swapped)}>Swap Rows</action>
+              </div>
+            </div>
+          </div>
+        </div>
+        <table class="table table-hover table-striped test-data">
+          <tbody class="">
+            <each
+              items={rows.get()}
+              key={|r| r.id}
+              render={|r| row(
+                <tr class={if selected.get() == r.get().id { "danger" } else { "" }}>
+                  <td class="col-md-1">#{r.get().id}</td>
+                  <td class="col-md-4"><link
+                    on_click={|| selected.set(r.get().id)}
+                  >#{r.get().label}</link></td>
+                  <td class="col-md-1"><link
+                    on_click={|| {
+                      id = r.get().id
+                      rows.update(|l| List.filter(l, |x| x.id != id))
+                    }}
+                  ><cross /></link></td>
+                  <td class="col-md-6"></td>
+                </tr>,
+              )}
+            />
+          </tbody>
+        </table>
+        {cross()}
+      </div>,
+    )
+  })
+}
+
+fn every_tenth(rows: List[Row]) -> List[Row] {
+  List.map(List.zip(List.range(0, List.length(rows)), rows), |(i, r)| {
+    if i % 10 == 0 { Row(label: "#{r.label} !!!", ..r) } else { r }
+  })
+}
+
+fn swapped(rows: List[Row]) -> List[Row] {
+  (List.get(rows, 1), List.get(rows, 998)) match {
+    (Some(a), Some(b)) -> List.map(List.zip(List.range(0, List.length(rows)), rows), |(i, r)| {
+      if i == 1 { b } else if i == 998 { a } else { r }
+    })
+    _ -> rows
+  }
+}
+
+@export(js, "start")
+pub fn start() {
+  Calyx.mount(|| app())
+}

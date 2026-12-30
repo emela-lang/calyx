@@ -1,0 +1,17 @@
+[pome]
+name = "github.com/emela-lang/calyx/bench/app"
+version = "0.0.0"
+emela = "0.30.0"
+
+[dependencies]
+"github.com/emela-lang/calyx" = "v0.1.0"
+
+[replace]
+"github.com/emela-lang/calyx" = { path = "../.." }
+
+[external]
+allow = ["github.com/emela-lang/calyx"]
+
+[experimental]
+markup = true
+scoped-with = true
