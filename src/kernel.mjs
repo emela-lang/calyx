@@ -486,6 +486,7 @@ function payload(name, event) {
 }
 
 export function listen(mail, place, name, id) {
+  regionOf(place).readers.add(id); // so that `clear` tells that its action is gone
   place.node.addEventListener(name, (event) => {
     if (name === "submit") event.preventDefault?.();
     if (!mail.dead) tell(mail, { id, action: 0, text: payload(name, event), row: null });
