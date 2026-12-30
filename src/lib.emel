@@ -1,0 +1,633 @@
+# Calyx, a library for reactive pages.
+#
+# A component is a function that opens what it needs and then calls `show`, which does not return
+# while the component is on the page. So a state, a connection or a task that a component opens
+# with `scoped with` lives as long as the component, and its release runs when it leaves.
+#
+# What reads a state while the page is drawn is run again when the state is written: a text, an
+# attribute or a child, and nothing around it. The host (`kernel.mjs`) notes what was read.
+
+import Std.Array.{Array}
+import Std.Map.{Map}
+import Std.State
+import Std.Task.{Tasks}
+
+## A place on the page, as the host knows it.
+@external
+pub type Place
+
+@external
+type Mail
+
+@external
+type Cell
+
+@external(js, "./kernel.mjs", "root")
+fn js_root() -> Place
+
+@external(js, "./kernel.mjs", "element")
+fn js_element(at: Place, tag: String) -> Place
+
+@external(js, "./kernel.mjs", "text")
+fn js_text(at: Place, value: String) -> ()
+
+@external(js, "./kernel.mjs", "region")
+fn js_region(at: Place) -> Place
+
+@external(js, "./kernel.mjs", "clear")
+fn js_clear(region: Place) -> Array[Int]
+
+@external(js, "./kernel.mjs", "remove")
+fn js_remove(region: Place) -> ()
+
+@external(js, "./kernel.mjs", "setText")
+fn js_set_text(region: Place, value: String) -> Array[Int]
+
+@external(js, "./kernel.mjs", "order")
+fn js_order(at: Place, regions: Array[Place]) -> ()
+
+@external(js, "./kernel.mjs", "setAttribute")
+fn js_set_attribute(at: Place, name: String, value: String) -> ()
+
+@external(js, "./kernel.mjs", "setFlag")
+fn js_set_flag(at: Place, name: String, on: Bool) -> ()
+
+@external(js, "./kernel.mjs", "listen")
+fn js_listen(mail: Mail, at: Place, name: String, id: Int) -> ()
+
+@external(js, "./kernel.mjs", "ready")
+suspend fn js_ready(at: Place) -> ()
+
+@external(js, "./kernel.mjs", "open")
+fn js_open(at: Place, owns: Bool) -> Mail
+
+@external(js, "./kernel.mjs", "close")
+fn js_close(mail: Mail) -> ()
+
+@external(js, "./kernel.mjs", "alive")
+fn js_alive(mail: Mail) -> Bool
+
+@external(js, "./kernel.mjs", "stopped")
+suspend fn js_stopped(mail: Mail) -> ()
+
+@external(js, "./kernel.mjs", "next")
+suspend fn js_next(mail: Mail) -> Int
+
+@external(js, "./kernel.mjs", "said")
+fn js_said(mail: Mail) -> String
+
+@external(js, "./kernel.mjs", "reader")
+fn js_reader(mail: Mail, at: Place) -> Int
+
+@external(js, "./kernel.mjs", "listener")
+fn js_listener() -> Int
+
+@external(js, "./kernel.mjs", "begin")
+fn js_begin(id: Int) -> ()
+
+@external(js, "./kernel.mjs", "end")
+fn js_end(id: Int) -> Bool
+
+@external(js, "./kernel.mjs", "cell")
+fn js_cell() -> Cell
+
+@external(js, "./kernel.mjs", "read")
+fn js_read(cell: Cell) -> ()
+
+@external(js, "./kernel.mjs", "wrote")
+fn js_wrote(cell: Cell) -> ()
+
+# States.
+
+## A state that the page follows: `scoped with count = Calyx.State(0)`. It provides the ordinary
+## effect `State`, so a function that takes a `use State[Int]` knows nothing of Calyx.
+pub dyn handler State[S](initial: S) -> State.State[S] {
+  cell = js_cell()
+  scoped with value = State.State(initial)
+  provide {
+    fn get() {
+      js_read(cell)
+      value.get()
+    }
+    fn set(v) {
+      value.set(v)
+      js_wrote(cell)
+    }
+    fn update(f) {
+      value.update(f)
+      js_wrote(cell)
+    }
+  }
+}
+
+## A value that the page follows and that something else decides: the item of a row of `each`, or
+## what `memo` computed.
+pub effect ReadState[A] {
+  fn get() -> A
+}
+
+dyn handler Reads[S](state: use State.State[S]) -> ReadState[S] {
+  provide {
+    fn get() { state.get() }
+  }
+}
+
+dyn handler Row[K: Ord, A](
+  cell: Cell,
+  key: K,
+  first: A,
+  items: use State.State[Map[K, A]],
+) -> ReadState[A] {
+  # What a handler that is still running reads after the row is gone.
+  scoped with last = State.State(first)
+  provide {
+    fn get() {
+      js_read(cell)
+      Map.get(items.get(), key) match {
+        Some(item) -> {
+          last.set(item)
+          item
+        }
+        None -> last.get()
+      }
+    }
+  }
+}
+
+# The page, as a component sees it.
+
+## Draws. Nothing in it waits, so a page is never shown half drawn.
+pub effect Canvas {
+  fn at() -> Place
+  fn element(at: Place, tag: String) -> Place
+  fn text(at: Place, value: String) -> ()
+  fn region(at: Place) -> Place
+  fn clear(region: Place) -> List[Int]
+  fn remove(region: Place) -> ()
+  fn set_text(region: Place, value: String) -> List[Int]
+  fn order(at: Place, regions: List[Place]) -> ()
+  fn set_attribute(at: Place, name: String, value: String) -> ()
+  fn set_flag(at: Place, name: String, on: Bool) -> ()
+  fn listen(at: Place, name: String) -> Int
+  fn reader(at: Place) -> Int
+  fn begin(id: Int) -> ()
+  fn end(id: Int) -> Bool
+  fn cell() -> Cell
+  fn wrote(cell: Cell) -> ()
+}
+
+## Waits for what happens to a component.
+pub effect Screen {
+  suspend fn next() -> Int
+  suspend fn stopped() -> ()
+  fn said() -> String
+  fn alive() -> Bool
+}
+
+## `owns` is False for a computation beside the component at `place`.
+##
+## `Screen` is first because of emela-lang/emela#1337: whether code that uses `slot` can wait is
+## decided by the first effect only, and nothing in `Canvas` waits.
+dyn handler Slot(place: Place, owns: Bool) -> Screen + Canvas {
+  js_ready(place)
+  mail = js_open(place, owns)
+  provide {
+    fn at() { place }
+    fn element(at, tag) { js_element(at, tag) }
+    fn text(at, value) { js_text(at, value) }
+    fn region(at) { js_region(at) }
+    fn clear(region) { Array.to_list(js_clear(region)) }
+    fn remove(region) { js_remove(region) }
+    fn set_text(region, value) { Array.to_list(js_set_text(region, value)) }
+    fn order(at, regions) { js_order(at, Array.from_list(regions)) }
+    fn set_attribute(at, name, value) { js_set_attribute(at, name, value) }
+    fn set_flag(at, name, on) { js_set_flag(at, name, on) }
+    fn listen(at, name) {
+      id = js_listener()
+      js_listen(mail, at, name, id)
+      id
+    }
+    fn reader(at) { js_reader(mail, at) }
+    fn begin(id) { js_begin(id) }
+    fn end(id) { js_end(id) }
+    fn cell() { js_cell() }
+    fn wrote(cell) { js_wrote(cell) }
+    fn next() { js_next(mail) }
+    fn stopped() { js_stopped(mail) }
+    fn said() { js_said(mail) }
+    fn alive() { js_alive(mail) }
+    release { js_close(mail) }
+  }
+}
+
+# The tree.
+
+## What markup builds. `V` is what is used while the page is drawn, and cannot wait. `H` is what
+## the handlers of events and the components inside use.
+pub enum Node[V: Immediate, H] {
+  Element(
+    tag: String,
+    attributes: List[Attribute[V, H]],
+    children: List[fn() -> Node[V, H] fails {} uses { V }],
+  )
+  Text(String)
+  Fragment(List[fn() -> Node[V, H] fails {} uses { V }])
+  Part(fn() -> () fails {} uses { Canvas, Screen, Async, H })
+  Keyed(fn() -> Shown[V, H] fails {} uses { V })
+}
+
+## What `keyed` shows for a value. `again` is None while the value is the same.
+pub type Shown[V: Immediate, H](
+  node: fn() -> Node[V, H] fails {} uses { V },
+  again: fn() -> Option[Shown[V, H]] fails {} uses { V },
+)
+
+pub enum Attribute[V: Immediate, H] {
+  ## An attribute, which is not there while it is empty.
+  Named(String, fn() -> String fails {} uses { V })
+  ## An attribute without a value, such as `disabled`.
+  Flag(String, fn() -> Bool fails {} uses { V })
+  ## Called with what the event says: the value of a field, `true` or `false` of a checkbox, or
+  ## the name of a key.
+  On(String, fn() -> (fn(String) -> () fails {} uses { H }) fails {} uses { V })
+}
+
+## A run of text in markup.
+pub fn text[V: Immediate, H](s: String) -> Node[V, H] {
+  Text(s)
+}
+
+## `<>...</>`.
+pub fn fragment[V: Immediate, H](
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Fragment(children)
+}
+
+## A component. `body` opens what it needs with `scoped with` and ends with `show`.
+pub fn part[V: Immediate, H](
+  body: fn() -> () fails {} uses { Canvas, Screen, Async, H },
+) -> Node[V, H] {
+  Part(body)
+}
+
+## Its children, while `on` is true. They are kept while it stays true.
+pub fn when[V: Immediate, H](
+  on: fn() -> Bool fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  keyed(on, || |now| if now { Fragment(children) } else { Fragment([]) })
+}
+
+## `view(by)`, drawn anew when `by` is another value, and kept while it is the same.
+pub fn keyed[K: Eq, V: Immediate, H](
+  by: fn() -> K fails {} uses { V },
+  view: fn() -> (fn(K) -> Node[V, H] fails {} uses { V }) fails {} uses { V },
+) -> Node[V, H] {
+  Keyed(|| shown(by(), by, view))
+}
+
+fn shown[K: Eq, V: Immediate, H](
+  key: K,
+  by: fn() -> K fails {} uses { V },
+  view: fn() -> (fn(K) -> Node[V, H] fails {} uses { V }) fails {} uses { V },
+) -> Shown[V, H] {
+  Shown(node: || view()(key), again: || {
+    now = by()
+    if now == key { None } else { Some(shown(now, by, view)) }
+  })
+}
+
+## A component for each of `items`. A row stays, with its states, while the list has an item with
+## its key, and moves when the order changes. `render` is given the item and ends with `show`. The
+## second item with the same key counts as another.
+pub fn each[A: Eq, K: Ord, V: Immediate, H](
+  items: fn() -> List[A] fails {} uses { V },
+  key: fn() -> (fn(A) -> K fails {} uses { V }) fails {} uses { V },
+  render: fn() -> (fn(use ReadState[A]) -> () fails {} uses {
+    Canvas,
+    Screen,
+    Async,
+    H,
+  }) fails {} uses { V },
+) -> Node[V, { V, H }] {
+  Part(|| rows(items, key, render))
+}
+
+type Line(place: Place, cell: Cell)
+
+## Each item with its key, and how many before it have the same key.
+fn numbered[A, K: Ord, V: Immediate](
+  items: List[A],
+  key: fn(A) -> K fails {} uses { V },
+) -> List[((K, Int), A)] uses { V } {
+  (_, found) = List.fold(items, (Map.empty(), []), |(seen, found), a| {
+    k = key(a)
+    n = Map.get(seen, k) |> Option.or(0)
+    (Map.insert(seen, k, n + 1), [((k, n), a), ..found])
+  })
+  List.reverse(found)
+}
+
+fn rows[A: Eq, K: Ord, V: Immediate, H](
+  items: fn() -> List[A] fails {} uses { V },
+  key: fn() -> (fn(A) -> K fails {} uses { V }) fails {} uses { V },
+  render: fn() -> (fn(use ReadState[A]) -> () fails {} uses {
+    Canvas,
+    Screen,
+    Async,
+    H,
+  }) fails {} uses { V },
+) -> () uses { Canvas, Screen, Async, V, H } {
+  canvas <- Canvas
+  screen <- Screen
+  at = canvas.at()
+  id = canvas.reader(at)
+  scoped with table = State.State[Map[(K, Int), A]](Map.empty())
+  scoped with tasks = Tasks()
+  none: Map[(K, Int), Line] = Map.empty()
+  loop turn(lines: none) {
+    canvas.begin(id)
+    key_of = key()
+    keyed_items = numbered(items(), key_of)
+    draw_row = render()
+    canvas.end(id)
+    before = table.get()
+    now = Map.from_list(keyed_items)
+    table.set(now)
+    # The rows that are gone leave first.
+    List.each(Map.to_list(lines), |(k, line): ((K, Int), Line)| {
+      if !Map.contains(now, k) { canvas.remove(line.place) }
+    })
+    (next, order) = List.fold(keyed_items, (none, []), |(next, order), (k, a)| {
+      line = Map.get(lines, k) match {
+        Some(line) -> {
+          old: Line = line
+          if Map.get(before, k) != Some(a) { canvas.wrote(old.cell) }
+          old
+        }
+        None -> {
+          new = Line(place: canvas.region(at), cell: canvas.cell())
+          tasks.start(|| {
+            run(new.place, || {
+              with item = Row(new.cell, k, a, table) { draw_row(item) }
+            })
+          })
+          new
+        }
+      }
+      (Map.insert(next, k, line), [line.place, ..order])
+    })
+    canvas.order(at, List.reverse(order))
+    screen.next()
+    turn(next)
+  }
+}
+
+## Runs `body` with what `f` computes, which follows the states that `f` reads. What reads it is
+## drawn again only when the result is another. A computation that is cheap, or whose result is
+## read once, can be an ordinary function instead.
+pub fn memo[S: Eq, V: Immediate, H](
+  f: fn() -> S fails {} uses { V },
+  body: fn(use ReadState[S]) -> () fails {} uses { Canvas, Screen, Async, H },
+) -> () uses { Canvas, Screen, Async, Io, V, H } {
+  outer <- Canvas
+  place = outer.at()
+  scoped with slot = Slot(place, False)
+  id = slot.reader(place)
+  slot.begin(id)
+  first = f()
+  slot.end(id)
+  scoped with value = State(first)
+  scoped with result = Reads(value), tasks = Tasks()
+  tasks.start(|| {
+    loop turn() {
+      slot.next()
+      slot.begin(id)
+      now = f()
+      slot.end(id)
+      if now != value.get() { value.set(now) }
+      turn()
+    }
+  })
+  body(result)
+}
+
+# Drawing.
+
+enum Binding[V: Immediate, H] {
+  Child(Place, fn() -> Node[V, H] fails {} uses { V })
+  Swap(Place, fn() -> Option[Shown[V, H]] fails {} uses { V })
+  Attr(Place, String, fn() -> String fails {} uses { V })
+  Switch(Place, String, fn() -> Bool fails {} uses { V })
+  Listener(fn() -> (fn(String) -> () fails {} uses { H }) fails {} uses { V })
+}
+
+## `parts` are the components drawn and not started yet, the last first.
+type Drawn[V: Immediate, H](
+  bindings: Map[Int, Binding[V, H]],
+  parts: List[(Place, fn() -> () fails {} uses { Canvas, Screen, Async, H })],
+)
+
+fn bind[V: Immediate, H](acc: Drawn[V, H], id: Int, b: Binding[V, H]) -> Drawn[V, H] {
+  Drawn(bindings: Map.insert(acc.bindings, id, b), ..acc)
+}
+
+fn unbind[V: Immediate, H](acc: Drawn[V, H], ids: List[Int]) -> Drawn[V, H] {
+  Drawn(bindings: List.fold(ids, acc.bindings, |m, id| Map.remove(m, id)), ..acc)
+}
+
+fn draw[V: Immediate, H](at: Place, node: Node[V, H], acc: Drawn[V, H]) -> Drawn[V, H]
+  uses { Canvas, V } {
+  canvas <- Canvas
+  node match {
+    Text(s) -> {
+      canvas.text(at, s)
+      acc
+    }
+    Fragment(children) -> draw_children(at, children, acc)
+    Part(body)         -> Drawn(parts: [(canvas.region(at), body), ..acc.parts], ..acc)
+    Element(tag, attributes, children) -> {
+      el = canvas.element(at, tag)
+      # The children come first: the value of a `select` needs its options.
+      inside = draw_children(el, children, acc)
+      List.fold(attributes, inside, |acc, a| draw_attribute(el, a, acc))
+    }
+    Keyed(show_first) -> {
+      id = canvas.reader(at)
+      canvas.begin(id)
+      first = show_first()
+      canvas.end(id)
+      region = canvas.region(at)
+      draw_child(region, first.node, bind(acc, id, Swap(region, first.again)))
+    }
+  }
+}
+
+fn draw_children[V: Immediate, H](
+  at: Place,
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+  acc: Drawn[V, H],
+) -> Drawn[V, H] uses { Canvas, V } {
+  List.fold(children, acc, |acc, child| draw_child(at, child, acc))
+}
+
+## A child that reads a state gets a region of its own, to be drawn again.
+fn draw_child[V: Immediate, H](
+  at: Place,
+  child: fn() -> Node[V, H] fails {} uses { V },
+  acc: Drawn[V, H],
+) -> Drawn[V, H] uses { Canvas, V } {
+  canvas <- Canvas
+  id = canvas.reader(at)
+  canvas.begin(id)
+  node = child()
+  if canvas.end(id) {
+    region = canvas.region(at)
+    fill(region, node, bind(acc, id, Child(region, child)))
+  } else {
+    draw(at, node, acc)
+  }
+}
+
+## Makes a region hold `node`, and nothing else.
+fn fill[V: Immediate, H](region: Place, node: Node[V, H], acc: Drawn[V, H]) -> Drawn[V, H]
+  uses { Canvas, V } {
+  canvas <- Canvas
+  node match {
+    Text(s) -> unbind(acc, canvas.set_text(region, s))
+    _       -> draw(region, node, unbind(acc, canvas.clear(region)))
+  }
+}
+
+fn draw_attribute[V: Immediate, H](
+  el: Place,
+  attribute: Attribute[V, H],
+  acc: Drawn[V, H],
+) -> Drawn[V, H] uses { Canvas, V } {
+  canvas <- Canvas
+  attribute match {
+    On(event, action) -> bind(acc, canvas.listen(el, event), Listener(action))
+    Named(name, value) -> {
+      id = canvas.reader(el)
+      canvas.begin(id)
+      now = value()
+      live = canvas.end(id)
+      canvas.set_attribute(el, name, now)
+      if live { bind(acc, id, Attr(el, name, value)) } else { acc }
+    }
+    Flag(name, value) -> {
+      id = canvas.reader(el)
+      canvas.begin(id)
+      now = value()
+      live = canvas.end(id)
+      canvas.set_flag(el, name, now)
+      if live { bind(acc, id, Switch(el, name, value)) } else { acc }
+    }
+  }
+}
+
+## Draws again what `id` drew.
+fn redraw[V: Immediate, H](id: Int, binding: Binding[V, H], acc: Drawn[V, H]) -> Drawn[V, H]
+  uses { Canvas, V } {
+  canvas <- Canvas
+  binding match {
+    Listener(_) -> acc
+    Child(region, child) -> {
+      canvas.begin(id)
+      node = child()
+      canvas.end(id)
+      fill(region, node, acc)
+    }
+    Swap(region, again) -> {
+      canvas.begin(id)
+      now = again()
+      canvas.end(id)
+      now match {
+        None -> acc
+        Some(s) -> {
+          cleared = unbind(acc, canvas.clear(region))
+          draw_child(region, s.node, bind(cleared, id, Swap(region, s.again)))
+        }
+      }
+    }
+    Attr(el, name, value) -> {
+      canvas.begin(id)
+      now = value()
+      canvas.end(id)
+      canvas.set_attribute(el, name, now)
+      acc
+    }
+    Switch(el, name, value) -> {
+      canvas.begin(id)
+      now = value()
+      canvas.end(id)
+      canvas.set_flag(el, name, now)
+      acc
+    }
+  }
+}
+
+# Running.
+
+## Shows `node` where the component is, and runs the handlers of its events, each as a task. It
+## does not return: the component is interrupted when it leaves the page.
+pub fn show[V: Immediate, H](node: Node[V, H]) -> () uses { Canvas, Screen, Async, V, H } {
+  canvas <- Canvas
+  screen <- Screen
+  scoped with tasks = Tasks()
+  first = draw(canvas.at(), node, Drawn(bindings: Map.empty(), parts: []))
+  loop turn(drawn: first) {
+    List.each(List.reverse(drawn.parts), |(place, body)| {
+      tasks.start(|| run(place, body))
+      ()
+    })
+    id = screen.next()
+    Map.get(drawn.bindings, id) match {
+      None          -> turn(Drawn(parts: [], ..drawn))
+      Some(Listener(action)) -> {
+        said = screen.said()
+        f = action()
+        tasks.start(|| f(said))
+        turn(Drawn(parts: [], ..drawn))
+      }
+      Some(binding) -> turn(redraw(id, binding, Drawn(parts: [], ..drawn)))
+    }
+  }
+}
+
+## Runs a component at `place` until it leaves the page. The component is in a group of its own,
+## so that it is interrupted also while it still opens what it needs.
+fn run[H](place: Place, body: fn() -> () fails {} uses { Canvas, Screen, Async, H }) -> ()
+  uses { Async, Io, H } {
+  with slot = Slot(place, True) {
+    if slot.alive() {
+      with tasks = Tasks() {
+        tasks.start(|| {
+          with Canvas by slot, Screen by slot { body() }
+        })
+        slot.stopped()
+      }
+    }
+  }
+}
+
+effect Page {
+  fn root() -> Place
+}
+
+handler HostPage: Page {
+  fn root() { js_root() }
+}
+
+## Shows `node` in the element with the id `app`, or in the body of the page. It does not return.
+pub fn mount[V: Immediate, H](node: fn() -> Node[V, H] fails {} uses { V }) -> ()
+  uses { Async, Io, V, H } {
+  with page = HostPage { mount_at(page.root(), node) }
+}
+
+## `mount`, at a place that the caller has.
+pub fn mount_at[V: Immediate, H](place: Place, node: fn() -> Node[V, H] fails {} uses { V }) -> ()
+  uses { Async, Io, V, H } {
+  run(place, || show(node()))
+}

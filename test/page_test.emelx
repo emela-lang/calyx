@@ -1,0 +1,316 @@
+import Std.Clock.{Clock, SystemClock}
+import Std.State.{State}
+import Std.Task.{Tasks}
+import Lib
+import Lib.{ReadState, Node, each, keyed, part, show, text, when}
+import Html.{button, div, input, li, ul}
+import Testing
+
+fn plain[V: Immediate, H](children: List[fn() -> Node[V, H] fails {} uses { V }]) -> Node[V, H] {
+  div(class: || "", children:)
+}
+
+fn press[V: Immediate, H](
+  on_click: fn() -> (fn() -> () fails {} uses { H }) fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  button(class: || "", disabled: || False, on_click:, children:)
+}
+
+fn bump(count: use State[Int]) {
+  count.update(|n| n + 1)
+}
+
+fn counter[V: Immediate, H](name: fn() -> String fails {} uses { V }) -> Node[V, { V, H }] {
+  part(|| {
+    scoped with count = Lib.State(0)
+    show(<press on_click={|| bump(count)}>#{name()}#{count.get()}</press>)
+  })
+}
+
+const B = "<button type=\"button\">"
+
+@test
+fn a_function_of_a_component_takes_an_ordinary_state() {
+  with n = State(1) {
+    bump(n)
+    assert n.get() == 2
+  }
+}
+
+@test
+fn a_text_follows_the_state() {
+  Testing.page(|| counter(|| "n"), |page| {
+    assert page.html() == "#{B}n0</button>"
+    page.click("n0")
+    page.click("n1")
+    assert page.html() == "#{B}n2</button>"
+  })
+}
+
+fn parent[V: Immediate, H]() -> Node[V, H] {
+  part(|| {
+    scoped with step = Lib.State(1)
+    show(
+      <plain><press on_click={|| bump(step)}>step</press><counter
+        name={"s#{step.get()}:"}
+      /></plain>,
+    )
+  })
+}
+
+@test
+fn a_child_follows_its_parent_and_keeps_its_state() {
+  Testing.page(|| parent(), |page| {
+    page.click("s1:0")
+    page.click("step")
+    assert page.html() == "<div>#{B}step</button>#{B}s2:1</button></div>"
+  })
+}
+
+fn gate[V: Immediate, H]() -> Node[V, H] {
+  part(|| {
+    scoped with n = Lib.State(0)
+    show(
+      <plain>
+        <press on_click={|| bump(n)}>up</press>
+        <when on={n.get() > 1}><counter name={"in"} /></when>
+        <keyed by={n.get() / 2} view={|half| <plain>half #{half}</plain>} />
+      </plain>,
+    )
+  })
+}
+
+@test
+fn when_keeps_its_children_while_the_test_stays_true() {
+  Testing.page(|| gate(), |page| {
+    assert page.html() == "<div>#{B}up</button><div>half 0</div></div>"
+    page.click("up")
+    page.click("up")
+    page.click("in0")
+    page.click("up")
+    assert page.html() == "<div>#{B}up</button>#{B}in1</button><div>half 1</div></div>"
+  })
+}
+
+# Lifetimes.
+
+effect Log {
+  fn add(line: String) -> ()
+}
+
+dyn handler Lines(into: use State[List[String]]) -> Log {
+  provide {
+    fn add(line) { into.update(|l| List.append(l, [line])) }
+  }
+}
+
+effect Chat {
+  fn room() -> Int
+}
+
+## Takes a while to open and to close.
+dyn handler Connected(id: Int) -> Chat {
+  scoped with log = Log, clock = Clock
+  log.add("open #{id}")
+  clock.sleep(20)
+  log.add("opened #{id}")
+  provide {
+    fn room() { id }
+    release {
+      clock.sleep(5)
+      log.add("closed #{id}")
+    }
+  }
+}
+
+fn chat[V: Immediate, H](id: Int) -> Node[V, { Log, Clock, H }] {
+  part(|| {
+    scoped with room = Connected(id)
+    show(<plain>room #{room.room()}</plain>)
+  })
+}
+
+fn rooms[V: Immediate, H]() -> Node[V, { Log, Clock, H }] {
+  part(|| {
+    scoped with id = Lib.State(1), other = Lib.State(0)
+    show(
+      <plain>
+        <press on_click={|| bump(id)}>next</press>
+        <press on_click={|| bump(other)}>other</press>
+        #{other.get()}
+        <keyed by={id.get()} view={|id| chat(id)} />
+      </plain>,
+    )
+  })
+}
+
+@test
+fn a_connection_closes_before_the_next_one_opens() {
+  with SystemClock, lines = State([]) {
+    with Lines(lines) {
+      Testing.page(|| rooms(), |page| {
+        clock <- Clock
+        clock.sleep(60)
+        page.click("other")
+        assert lines.get() == ["open 1", "opened 1"]
+        page.click("next")
+        clock.sleep(60)
+        assert lines.get() == ["open 1", "opened 1", "closed 1", "open 2", "opened 2"]
+      })
+    }
+    assert List.last(lines.get()) == Some("closed 2")
+  }
+}
+
+@test
+fn a_component_that_is_still_opening_is_stopped() {
+  with SystemClock, lines = State([]) {
+    with Lines(lines) {
+      Testing.page(|| rooms(), |page| {
+        clock <- Clock
+        clock.sleep(5)
+        page.click("next")
+        clock.sleep(60)
+      })
+    }
+    assert lines.get() == ["open 1", "open 2", "opened 2", "closed 2"]
+  }
+}
+
+fn slow[V: Immediate, H]() -> Node[V, { Clock, H }] {
+  part(|| {
+    clock <- Clock
+    scoped with n = Lib.State(0)
+    show(
+      <press
+        on_click={|| {
+          bump(n)
+          clock.sleep(20)
+          bump(n)
+        }}
+      >#{n.get()}</press>,
+    )
+  })
+}
+
+@test
+fn an_event_can_wait() {
+  with SystemClock {
+    Testing.page(|| slow(), |page| {
+      clock <- Clock
+      page.click("0")
+      first = page.html()
+      clock.sleep(50)
+      assert (first, page.html()) == ("#{B}1</button>", "#{B}2</button>")
+    })
+  }
+}
+
+# Lists.
+
+type Todo(id: Int, title: String) derive Eq
+
+fn row(todo: use ReadState[Todo]) -> () uses { Lib.Canvas, Lib.Screen, Async } {
+  scoped with hits = Lib.State(0)
+  show(<press on_click={|| bump(hits)}>#{todo.get().title}#{hits.get()}</press>)
+}
+
+fn todos[V: Immediate, H]() -> Node[V, H] {
+  part(|| {
+    scoped with all = Lib.State([Todo(1, "a"), Todo(2, "b"), Todo(3, "c")])
+    show(
+      <plain>
+        <press on_click={|| all.update(|l| List.reverse(l))}>reverse</press>
+        <press on_click={|| all.update(|l| List.filter(l, |t| t.id != 2))}>drop</press>
+        <press
+          on_click={|| all.update(|l| List.map(l, |t| Todo(title: "#{t.title}!", ..t)))}
+        >shout</press>
+        <press
+          on_click={|| all.update(|l| List.append(l, [Todo(4, "d"), Todo(1, "again")]))}
+        >add</press>
+        <each items={all.get()} key={|t| t.id} render={|t| row(t)} />
+      </plain>,
+    )
+  })
+}
+
+fn shown_rows(html: String) -> String {
+  String.split(html, "add</button>") match {
+    [_, rest] -> String.split(rest, B)
+      |> String.join("")
+      |> String.split("</button>")
+      |> String.join(" ")
+    _ -> html
+  }
+}
+
+@test
+fn a_row_keeps_its_state_by_its_key() {
+  Testing.page(|| todos(), |page| {
+    page.click("a0")
+    page.click("reverse")
+    assert shown_rows(page.html()) == "c0 b0 a1 </div>"
+    page.click("shout")
+    assert shown_rows(page.html()) == "c!0 b!0 a!1 </div>"
+    page.click("drop")
+    page.click("add")
+    assert shown_rows(page.html()) == "c!0 a!1 d0 again0 </div>"
+    page.click("reverse")
+    assert shown_rows(page.html()) == "again1 d0 a!0 c!0 </div>"
+  })
+}
+
+fn half[V: Immediate, H]() -> Node[V, H] {
+  part(|| {
+    scoped with n = Lib.State(0)
+    Lib.memo(
+      || n.get() / 2,
+      |half| show(
+        <plain>
+          <press on_click={|| bump(n)}>up</press>
+          {<counter name={"#{half.get()}:"} />}
+          {if half.get() > 0 { <counter name={"new"} /> } else { text("none") }}
+        </plain>,
+      ),
+    )
+  })
+}
+
+@test
+fn what_reads_a_memo_is_drawn_when_the_result_changes() {
+  Testing.page(|| half(), |page| {
+    page.click("up")
+    assert String.contains(page.html(), "none")
+    page.click("up")
+    page.click("new0")
+    page.click("up")
+    # 3 / 2 is 1 still, so the counter that was made for 1 stays.
+    assert String.contains(page.html(), "new1")
+    page.click("up")
+    assert String.contains(page.html(), "new0")
+  })
+}
+
+fn field[V: Immediate, H]() -> Node[V, H] {
+  part(|| {
+    scoped with draft = Lib.State("")
+    show(
+      <plain>
+        <input class="" value={draft.get()} placeholder="name" on_input={|s| draft.set(s)} />
+        <press on_click={|| draft.set("")}>clear</press>
+        hello #{draft.get()}
+      </plain>,
+    )
+  })
+}
+
+@test
+fn a_field_follows_and_sets_a_state() {
+  Testing.page(|| field(), |page| {
+    page.type_in("name", "bob")
+    assert String.contains(page.html(), "hello bob")
+    page.click("clear")
+    assert String.contains(page.html(), "value=\"\"")
+  })
+}

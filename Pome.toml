@@ -1,0 +1,11 @@
+[pome]
+name = "github.com/emela-lang/calyx"
+version = "0.1.0"
+emela = "0.30.0"
+module = "Calyx"
+license = "MIT"
+
+[experimental]
+markup = true
+scoped-with = true
+dyn-handler = true

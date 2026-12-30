@@ -1,0 +1,68 @@
+# Tests of components, on a page of their own that needs no browser.
+
+import Std.Task.{Tasks}
+import Lib.{Node, Place}
+
+@external(js, "./kernel.mjs", "detached")
+fn js_detached() -> Place
+
+@external(js, "./kernel.mjs", "settled")
+suspend fn js_settled() -> ()
+
+@external(js, "./kernel.mjs", "html")
+fn js_html(at: Place) -> String
+
+@external(js, "./kernel.mjs", "fire")
+fn js_fire(at: Place, event: String, label: String, value: String) -> Bool
+
+## A page, as someone who uses it. `label` is the text, the `id` or the `placeholder` of an
+## element. Each operation waits until the page is drawn again. It is a defect when there is no
+## such element.
+pub effect Page {
+  suspend fn click(label: String) -> ()
+  suspend fn type_in(label: String, value: String) -> ()
+  suspend fn submit(label: String) -> ()
+  suspend fn html() -> String
+}
+
+effect Places {
+  fn new() -> Place
+}
+
+handler Detached: Places {
+  fn new() { js_detached() }
+}
+
+dyn handler User(place: Place) -> Page {
+  provide {
+    fn click(label) { fire(place, "click", label, "") }
+    fn type_in(label, value) { fire(place, "input", label, value) }
+    fn submit(label) { fire(place, "submit", label, "") }
+    fn html() {
+      js_settled()
+      js_html(place)
+    }
+  }
+}
+
+fn fire(place: Place, event: String, label: String, value: String) {
+  js_settled()
+  if !js_fire(place, event, label, value) {
+    panic("no element `#{label}` listens to #{event}")
+  }
+  js_settled()
+}
+
+## Shows `node` on a page and runs `body` with it. Then the components are taken off the page.
+pub fn page[A, E, V: Immediate, H](
+  node: fn() -> Node[V, H] fails {} uses { V },
+  body: fn(use Page) -> A fails E uses { Async, H },
+) -> A fails E uses { Async, Io, V, H } {
+  with places = Detached {
+    place = places.new()
+    with user = User(place), tasks = Tasks() {
+      tasks.start(|| Lib.mount_at(place, node))
+      body(user)
+    }
+  }
+}

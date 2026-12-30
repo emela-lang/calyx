@@ -1,0 +1,299 @@
+# The elements of HTML, for markup.
+#
+# TODO: every attribute has to be written until parameters have default values
+# (emela-lang/spec#102). They then get one, which changes no call.
+
+import Lib.{Attribute, Element, Flag, Named, Node, On}
+
+pub fn div[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "div", attributes: [Named("class", class)], children:)
+}
+
+pub fn span[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "span", attributes: [Named("class", class)], children:)
+}
+
+pub fn p[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "p", attributes: [Named("class", class)], children:)
+}
+
+pub fn h1[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "h1", attributes: [Named("class", class)], children:)
+}
+
+pub fn h2[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "h2", attributes: [Named("class", class)], children:)
+}
+
+pub fn h3[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "h3", attributes: [Named("class", class)], children:)
+}
+
+pub fn ul[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "ul", attributes: [Named("class", class)], children:)
+}
+
+pub fn ol[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "ol", attributes: [Named("class", class)], children:)
+}
+
+pub fn li[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "li", attributes: [Named("class", class)], children:)
+}
+
+pub fn section[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "section", attributes: [Named("class", class)], children:)
+}
+
+pub fn header[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "header", attributes: [Named("class", class)], children:)
+}
+
+pub fn footer[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "footer", attributes: [Named("class", class)], children:)
+}
+
+## `<main>`, whose name an entry has already.
+pub fn main_[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "main", attributes: [Named("class", class)], children:)
+}
+
+pub fn nav[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "nav", attributes: [Named("class", class)], children:)
+}
+
+pub fn article[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "article", attributes: [Named("class", class)], children:)
+}
+
+pub fn label[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "label", attributes: [Named("class", class)], children:)
+}
+
+pub fn strong[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "strong", attributes: [Named("class", class)], children:)
+}
+
+pub fn em[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "em", attributes: [Named("class", class)], children:)
+}
+
+pub fn pre[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "pre", attributes: [Named("class", class)], children:)
+}
+
+pub fn code[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "code", attributes: [Named("class", class)], children:)
+}
+
+pub fn table[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "table", attributes: [Named("class", class)], children:)
+}
+
+pub fn thead[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "thead", attributes: [Named("class", class)], children:)
+}
+
+pub fn tbody[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "tbody", attributes: [Named("class", class)], children:)
+}
+
+pub fn tr[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "tr", attributes: [Named("class", class)], children:)
+}
+
+pub fn td[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "td", attributes: [Named("class", class)], children:)
+}
+
+pub fn th[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "th", attributes: [Named("class", class)], children:)
+}
+
+pub fn a[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  href: fn() -> String fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(tag: "a", attributes: [Named("class", class), Named("href", href)], children:)
+}
+
+pub fn img[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  src: fn() -> String fails {} uses { V },
+  alt: fn() -> String fails {} uses { V },
+) -> Node[V, H] {
+  Element(
+    tag: "img",
+    attributes: [Named("class", class), Named("src", src), Named("alt", alt)],
+    children: [],
+  )
+}
+
+## `on_click` can wait. It is stopped when its component leaves the page.
+pub fn button[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  disabled: fn() -> Bool fails {} uses { V },
+  on_click: fn() -> (fn() -> () fails {} uses { H }) fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(
+    tag: "button",
+    attributes: [
+      Named("class", class),
+      Flag("disabled", disabled),
+      Named("type", || "button"),
+      On("click", || ignore(on_click())),
+    ],
+    children:,
+  )
+}
+
+## A button that submits the form around it.
+pub fn submit[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  disabled: fn() -> Bool fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(
+    tag: "button",
+    attributes: [Named("class", class), Flag("disabled", disabled), Named("type", || "submit")],
+    children:,
+  )
+}
+
+## `on_submit` is called in place of sending the form.
+pub fn form[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  on_submit: fn() -> (fn() -> () fails {} uses { H }) fails {} uses { V },
+  children: List[fn() -> Node[V, H] fails {} uses { V }],
+) -> Node[V, H] {
+  Element(
+    tag: "form",
+    attributes: [Named("class", class), On("submit", || ignore(on_submit()))],
+    children:,
+  )
+}
+
+## A text field. `on_input` is given what the field holds, at each change.
+pub fn input[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  value: fn() -> String fails {} uses { V },
+  placeholder: fn() -> String fails {} uses { V },
+  on_input: fn() -> (fn(String) -> () fails {} uses { H }) fails {} uses { V },
+) -> Node[V, H] {
+  Element(
+    tag: "input",
+    attributes: [
+      Named("class", class),
+      Named("placeholder", placeholder),
+      Named("value", value),
+      On("input", on_input),
+    ],
+    children: [],
+  )
+}
+
+## `on_change` is given whether it is checked now.
+pub fn checkbox[V: Immediate, H](
+  class: fn() -> String fails {} uses { V },
+  checked: fn() -> Bool fails {} uses { V },
+  on_change: fn() -> (fn(Bool) -> () fails {} uses { H }) fails {} uses { V },
+) -> Node[V, H] {
+  Element(
+    tag: "input",
+    attributes: [
+      Named("class", class),
+      Named("type", || "checkbox"),
+      Flag("checked", checked),
+      On("change", || checked_now(on_change())),
+    ],
+    children: [],
+  )
+}
+
+fn ignore[H](f: fn() -> () fails {} uses { H }) -> (fn(String) -> () fails {} uses { H }) {
+  |_| f()
+}
+
+fn checked_now[H](f: fn(Bool) -> () fails {} uses { H }) -> (fn(String) -> () fails {} uses { H }) {
+  |s| f(s == "true")
+}
