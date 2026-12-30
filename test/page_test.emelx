@@ -2,7 +2,20 @@ import Std.Clock.{Clock, SystemClock}
 import Std.State.{State}
 import Std.Task.{Tasks}
 import Lib
-import Lib.{ReactiveState, ReadState, Node, each, keyed, part, row, show, text, when}
+import Lib.{
+  Fragment,
+  fragment,
+  ReactiveState,
+  ReadState,
+  Node,
+  each,
+  keyed,
+  part,
+  row,
+  show,
+  text,
+  when,
+}
 import Html.{button, div, input, li, ul}
 import Testing
 
@@ -466,4 +479,68 @@ fn a_click_on_a_row_that_is_about_to_be_drawn_again() {
     page.settled()
     assert log.get() == ["drop 2", "drop 2"]
   }
+}
+
+## The child that calls these reads the state, and what is in them does not.
+fn read_once[V: Immediate, H](b: Int) -> Node[V, H] {
+  <li class={"r#{b}"}><li class="">#{b}</li></li>
+}
+
+fn several[V: Immediate, H](c: Int) -> Node[V, H] {
+  Fragment([|| <li class={"s#{c}"}>#{c}</li>, || text("t#{c}")])
+}
+
+## Rows that read three states at many places: attributes and children, at several depths, and
+## children that change what they are.
+fn deep[V: Immediate, H](a0: Int, b0: Int, c0: Int) -> Node[V, H] {
+  part(|| {
+    scoped with a = ReactiveState(a0), b = ReactiveState(b0), c = ReactiveState(c0)
+    show(
+      <>
+        <press on_click={|| bump(a)}>a</press>
+        <press on_click={|| bump(b)}>b</press>
+        <press on_click={|| bump(c)}>c</press>
+        <each
+          items={[1, 2, 3]}
+          key={|n| n}
+          render={|n| row(
+            <ul class={if a.get() == n.get() { "a" } else { "" }}>
+              <li class="">#{n.get()}</li>
+              <li class={"c#{c.get()}"}>
+                <plain><press on_click={|| ()}>-#{b.get()}</press></plain>
+                <li class={"b#{b.get()}"}></li>
+              </li>
+              {if b.get() % 3 == 2 { text("two") } else { <li class="odd">#{a.get()}</li> }}
+              {Fragment(
+                if c.get() == 0 { [] } else { [|| text("c#{c.get()}"), || <li class="">f</li>] },
+              )}
+              <li class={if a.get() == n.get() { "a" } else { "" }}>#{a.get() + c.get()}</li>
+              {read_once(b.get())}
+              {Fragment([|| text("f#{a.get()}")])}
+              {several(c.get())}
+            </ul>,
+          )}
+        />
+      </>,
+    )
+  })
+}
+
+## What is on the page after each write is what a new page shows.
+@test
+fn a_row_that_is_drawn_again_in_part_is_as_a_new_one() {
+  Testing.page(|| deep(0, 0, 0), |page| {
+    List.fold(String.split("a b c a b b c a a c c b a b c b b", " "), (0, 0, 0), |(a, b, c), name| {
+      page.click(name)
+      now = name match {
+        "a" -> (a + 1, b, c)
+        "b" -> (a, b + 1, c)
+        _   -> (a, b, c + 1)
+      }
+      (a, b, c) = now
+      assert page.html() == Testing.page(|| deep(a, b, c), |other| other.html())
+      now
+    })
+    ()
+  })
 }

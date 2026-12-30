@@ -210,9 +210,18 @@ export function setText(region, value) {
 // A row of a list is not a component. It is drawn by a walk over its tree, and drawn again by the
 // same walk, which compares what it says with `slots`, what it said before, and writes to the page
 // only what differs. When the walk finds another tree than before, the row is made anew.
+//
+// A state that the row reads is noted with the place in `slots` where the walk was. When it is
+// written, the walk passes over the elements that have no such place in them, so that a list whose
+// rows all read one state, as the one that is chosen, does not make all its trees again. What a
+// child reads is noted at the first slot of the child, and what an attribute reads at its own.
+//
+// The slots of an element: its node, its tag, where its attributes begin, where its END is, the
+// slots of its children, those of its attributes, END.
 
 const SUB = Symbol("sub");
 const END = Symbol("end");
+const FRAGMENT = Symbol("fragment");
 const ON = Symbol("on");
 
 class Row {
@@ -227,10 +236,13 @@ class Row {
     this.drawn = false;
     this.same = true; // the walk found the tree of before
     this.actions = 0;
-    this.cells = null; // what it read
+    this.cells = null; // what it read: a cell, its place, a cell, its place, ...
+    this.stale = null; // the places whose cells were written since
+    this.whole = 0; // the walk compares everything before this slot
     this.cell = null; // its item, for the components in it
     this.regions = null; // the components in it
     this.position = list.count++;
+    this.index = -1; // its place among the lines, as `settle` counted them last
     this.dead = list.dead;
     this.closing = 0;
     this.outer = null;
@@ -242,6 +254,7 @@ let row = null; // the row of the walk
 let parents = []; // the elements around, the last one is where nodes go
 let parent = null;
 let before = null; // where nodes go in `parent`, for the root of a row
+let opened = []; // where the slots of the elements around are, while a row is made
 
 export function newRow(mail, list) {
   const made = new Row(mail, list);
@@ -253,6 +266,20 @@ export function newRow(mail, list) {
 export const rowId = (r) => r.id;
 
 export function beginRow(r) {
+  forgetCells(r);
+  r.stale = null;
+  r.whole = Infinity;
+  walkRow(r);
+}
+
+// Begins a walk for what was written since the last one.
+export function resumeRow(r) {
+  if (r.stale === null) return beginRow(r);
+  r.whole = 0;
+  walkRow(r);
+}
+
+function walkRow(r) {
   row = r;
   r.at = 0;
   r.actions = 0;
@@ -262,14 +289,23 @@ export function beginRow(r) {
     before = r.owner.end;
     r.last = before === null ? parent.lastChild : before.previousSibling;
   }
-  beginReader(r);
+  dirty.delete(r.id);
+  r.outer = reading;
+  reading = r;
+}
+
+function isStale(r, from, to) {
+  for (const at of r.stale) if (at >= from && at < to) return true;
+  return false;
 }
 
 // Whether the row is as its tree says. If not, it is to be made anew.
 export function endRow(r) {
   endReader(r);
+  r.stale = null;
   row = null;
   parents = [];
+  opened = [];
   if (r.drawn) return r.same && r.at === r.slots.length;
   // Its nodes are those after what was the last one.
   const last = before === null ? parent.lastChild : before.previousSibling;
@@ -296,32 +332,78 @@ function putInRow(node) {
   parent.insertBefore(node, parents.length === 0 ? before : null);
 }
 
+// What there is to do in the element: 0 for nothing, and it is not closed then, 1 for its
+// attributes, 2 for its children, 3 for both.
 export function rowOpen(tag) {
   const r = row;
   if (r.drawn) {
-    if (!r.same) return;
-    if (r.slots[r.at + 1] !== tag) return void (r.same = false);
+    if (!r.same) return 0;
+    const { slots, at } = r;
+    if (slots[at + 1] !== tag) {
+      r.same = false;
+      return 0;
+    }
+    const attributes = slots[at + 2];
+    const end = slots[at + 3];
+    let todo = 3;
+    if (at >= r.whole) {
+      if (isStale(r, at, at + 1)) r.whole = end;
+      else todo = (isStale(r, attributes, end) ? 1 : 0) + (isStale(r, at + 4, attributes) ? 2 : 0);
+    }
+    if (todo === 0) {
+      r.at = end + 1;
+      return 0;
+    }
     parents.push(parent);
-    parent = r.slots[r.at];
-    r.at += 2;
-    return;
+    parent = slots[at];
+    r.at = todo === 1 ? attributes : at + 4;
+    return todo;
   }
   const svg = tag === "svg" || r.svg || parent.namespaceURI === SVG;
   const node = svg ? doc.createElementNS(SVG, tag) : doc.createElement(tag);
   putInRow(node);
   parents.push(parent);
   parent = node;
-  r.slots.push(node, tag);
+  opened.push(r.slots.length);
+  r.slots.push(node, tag, -1, -1);
+  return 3;
 }
 
-export function rowClose() {
+// The children are done, and the attributes come next.
+function beginAttributes(r) {
+  const at = opened[opened.length - 1];
+  if (r.slots[at + 2] < 0) r.slots[at + 2] = r.slots.length;
+}
+
+// `attributes` tells whether they were walked.
+export function rowClose(attributes) {
   const r = row;
   if (r.drawn) {
     if (!r.same) return;
+    if (!attributes) {
+      // The walk is where they begin. What is between was not looked at.
+      while (r.slots[r.at] !== END) r.at += 2;
+    }
     if (r.slots[r.at] !== END) return void (r.same = false);
     r.at++;
-  } else r.slots.push(END);
+  } else {
+    beginAttributes(r);
+    r.slots[opened.pop() + 3] = r.slots.length;
+    r.slots.push(END);
+  }
   parent = parents.pop();
+}
+
+// A child that is several. It has a slot too, so that what the child read is noted before those of
+// its element.
+export function rowFragment() {
+  const r = row;
+  if (r.drawn) {
+    if (!r.same) return;
+    if (r.slots[r.at] !== FRAGMENT) return void (r.same = false);
+    if (r.at >= r.whole && isStale(r, r.at, r.at + 1)) r.whole = Infinity;
+    r.at++;
+  } else r.slots.push(FRAGMENT);
 }
 
 export function rowText(value) {
@@ -354,6 +436,7 @@ function rowSet(name, value, set) {
     r.at += 2;
     return;
   }
+  beginAttributes(r);
   if (value !== "" && value !== false) set({ node: parent }, name, value);
   r.slots.push(name, value);
 }
@@ -379,6 +462,7 @@ export function rowListen(name) {
     r.at += 2;
     return;
   }
+  beginAttributes(r);
   parent[ON] ??= { row: r, actions: {} };
   parent[ON].actions[name] = action;
   parent.addEventListener(name, onRowEvent);
@@ -410,7 +494,17 @@ export function readRow(r) {
   if (reading !== null && reading !== r) read((r.cell ??= new Set()));
 }
 
+// The rows are told one by one, in their order, after `settle`.
+let counted = 0;
+export function settle() {
+  counted = 0;
+}
+
+// The place among the lines of the row with this id. -1 if it is gone.
+export const rowIndex = (id) => readers.get(id)?.index ?? -1;
+
 export function wroteRow(r) {
+  r.index = counted++;
   if (r.cell !== null && r.cell.size > 0) wrote(r.cell);
 }
 
@@ -628,9 +722,16 @@ export const listener = () => ids++;
 function forget(id) {
   const r = readers.get(id);
   if (r === undefined) return;
-  if (r.cells !== null) for (const cell of r.cells) cell.delete(id);
+  if (r instanceof Row) forgetCells(r);
+  else if (r.cells !== null) for (const cell of r.cells) cell.delete(id);
   readers.delete(id);
   dirty.delete(id);
+}
+
+function forgetCells(r) {
+  if (r.cells === null) return;
+  for (let k = 0; k < r.cells.length; k += 2) r.cells[k].delete(r.id);
+  r.cells = null;
 }
 
 function beginReader(r) {
@@ -663,12 +764,29 @@ export const cell = () => new Set();
 export function read(cell) {
   if (reading === null) return;
   cell.add(reading.id);
-  (reading.cells ??= new Set()).add(cell);
+  if (reading instanceof Row) readInRow(reading, cell);
+  else (reading.cells ??= new Set()).add(cell);
+}
+
+function readInRow(r, cell) {
+  const at = r.drawn ? r.at : r.slots.length;
+  if (r.cells === null) r.cells = [cell, at];
+  else {
+    for (let k = 0; k < r.cells.length; k += 2) if (r.cells[k] === cell && r.cells[k + 1] === at) return;
+    r.cells.push(cell, at);
+  }
 }
 
 export function wrote(cell) {
   if (reading !== null) throw new Error("a state was written while the page is drawn; write it in the handler of an event");
-  for (const id of cell) mark(id);
+  for (const id of cell) {
+    const r = readers.get(id);
+    if (r instanceof Row) {
+      r.stale ??= [];
+      for (let k = 0; k < r.cells.length; k += 2) if (r.cells[k] === cell) r.stale.push(r.cells[k + 1]);
+    }
+    mark(id);
+  }
   pump();
 }
 
@@ -712,39 +830,28 @@ export function more(mail) {
   return id;
 }
 
-// `dirty` as a heap, in which some are not in `dirty` any more.
-const heap = [];
+// `dirty` in the order of age, from `head`. Some are not in `dirty` any more. What is marked is
+// mostly older than what comes after it, and then nothing is sorted.
+let queue = [];
+let head = 0;
+let sorted = true;
 
 function mark(id) {
   if (dirty.has(id)) return;
   dirty.add(id);
-  let i = heap.length;
-  while (i > 0) {
-    const up = (i - 1) >> 1;
-    if (heap[up] <= id) break;
-    heap[i] = heap[up];
-    i = up;
-  }
-  heap[i] = id;
+  if (queue.length > head && queue[queue.length - 1] > id) sorted = false;
+  queue.push(id);
 }
 
 function oldest() {
-  while (heap.length > 0) {
-    if (dirty.has(heap[0])) return heap[0];
-    const id = heap.pop();
-    const n = heap.length;
-    if (n === 0) break;
-    let i = 0;
-    for (;;) {
-      let down = 2 * i + 1;
-      if (down >= n) break;
-      if (down + 1 < n && heap[down + 1] < heap[down]) down++;
-      if (heap[down] >= id) break;
-      heap[i] = heap[down];
-      i = down;
-    }
-    heap[i] = id;
+  if (!sorted) {
+    queue = queue.slice(head).sort((a, b) => a - b);
+    head = 0;
+    sorted = true;
   }
+  for (; head < queue.length; head++) if (dirty.has(queue[head])) return queue[head];
+  queue = [];
+  head = 0;
   return -1;
 }
 

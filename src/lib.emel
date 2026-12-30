@@ -49,14 +49,20 @@ pure fn js_row_id(row: Row) -> Int
 @external(js, "./kernel.mjs", "beginRow")
 fn js_begin_row(row: Row) -> ()
 
+@external(js, "./kernel.mjs", "resumeRow")
+fn js_resume_row(row: Row) -> ()
+
 @external(js, "./kernel.mjs", "endRow")
 fn js_end_row(row: Row) -> Bool
 
 @external(js, "./kernel.mjs", "rowOpen")
-fn js_row_open(tag: String) -> ()
+fn js_row_open(tag: String) -> Int
 
 @external(js, "./kernel.mjs", "rowClose")
-fn js_row_close() -> ()
+fn js_row_close(attributes: Bool) -> ()
+
+@external(js, "./kernel.mjs", "rowFragment")
+fn js_row_fragment() -> ()
 
 @external(js, "./kernel.mjs", "rowText")
 fn js_row_text(value: String) -> ()
@@ -81,6 +87,12 @@ fn js_read_row(row: Row) -> ()
 
 @external(js, "./kernel.mjs", "wroteRow")
 fn js_wrote_row(row: Row) -> ()
+
+@external(js, "./kernel.mjs", "settle")
+fn js_settle() -> ()
+
+@external(js, "./kernel.mjs", "rowIndex")
+fn js_row_index(id: Int) -> Int
 
 @external(js, "./kernel.mjs", "removeRow")
 fn js_remove_row(row: Row) -> ()
@@ -201,7 +213,7 @@ dyn handler Current[K, A](line: Line[K, A], list: use State.State[Lines[K, A]]) 
   provide {
     fn get() {
       js_read_row(line.row)
-      find(list, js_row_id(line.row)) match {
+      find(list, js_row_id(line.row), js_row_index(js_row_id(line.row))) match {
         Some(now) -> {
           last.set(now.item)
           now.item
@@ -236,16 +248,25 @@ pub effect Rows {
   fn task() -> RowTask
   fn new(list: Place) -> Row
   fn begin(row: Row) -> ()
+  ## As `begin`, for what was written since the row was drawn.
+  fn resume(row: Row) -> ()
   fn end(row: Row) -> Bool
-  fn open(tag: String) -> ()
-  fn close() -> ()
+  ## What there is to do in the element: 0 for nothing, and it is not closed then, 1 for its
+  ## attributes, 2 for its children, 3 for both.
+  fn open(tag: String) -> Int
+  fn close(attributes: Bool) -> ()
+  fn fragment() -> ()
   fn text(value: String) -> ()
   fn attribute(name: String, value: String) -> ()
   fn flag(name: String, on: Bool) -> ()
   fn listen(name: String) -> ()
   fn part() -> ()
   fn parts(row: Row) -> List[Place]
+  ## The rows are what they are to be. `wrote` follows for each of them, in their order.
+  fn settle() -> ()
   fn wrote(row: Row) -> ()
+  ## The place of the row with this id in that order.
+  fn index(id: Int) -> Int
   fn remove(row: Row) -> ()
   fn clear(list: Place) -> ()
   fn order(list: Place, rows: List[Row]) -> ()
@@ -267,16 +288,20 @@ dyn handler RowsOf(screen: use Screen, task: RowTask) -> Rows {
     fn task() { task }
     fn new(list) { js_new_row(mail, list) }
     fn begin(row) { js_begin_row(row) }
+    fn resume(row) { js_resume_row(row) }
     fn end(row) { js_end_row(row) }
     fn open(tag) { js_row_open(tag) }
-    fn close() { js_row_close() }
+    fn close(attributes) { js_row_close(attributes) }
+    fn fragment() { js_row_fragment() }
     fn text(value) { js_row_text(value) }
     fn attribute(name, value) { js_row_attribute(name, value) }
     fn flag(name, on) { js_row_flag(name, on) }
     fn listen(name) { js_row_listen(name) }
     fn part() { js_row_part() }
     fn parts(row) { Array.to_list(js_row_parts(row)) }
+    fn settle() { js_settle() }
     fn wrote(row) { js_wrote_row(row) }
+    fn index(id) { js_row_index(id) }
     fn remove(row) { js_remove_row(row) }
     fn clear(list) { js_clear_rows(list) }
     fn order(list, rows) { js_order(list, Array.from_list(rows)) }
@@ -453,22 +478,27 @@ pub fn row[V: Immediate, H](node: Node[V, H]) -> () uses { Rows, Canvas, Screen,
 fn walk[V: Immediate, H](node: Node[V, H]) -> () uses { Rows, V } {
   rows <- Rows
   node match {
-    Text(s)            -> rows.text(s)
-    Fragment(children) -> List.each(children, |child| walk(child()))
-    Part(_)            -> rows.part()
-    Keyed(_)           -> rows.part()
-    Element(tag, attributes, children) -> {
-      rows.open(tag)
+    Text(s)  -> rows.text(s)
+    Fragment(children) -> {
+      rows.fragment()
       List.each(children, |child| walk(child()))
-      List.each(
-        attributes,
-        |a| a match {
-          Named(name, value) -> rows.attribute(name, value())
-          Flag(name, value)  -> rows.flag(name, value())
-          On(name, _)        -> rows.listen(name)
-        },
-      )
-      rows.close()
+    }
+    Part(_)  -> rows.part()
+    Keyed(_) -> rows.part()
+    Element(tag, attributes, children) -> {
+      todo = rows.open(tag)
+      if todo >= 2 { List.each(children, |child| walk(child())) }
+      if todo % 2 == 1 {
+        List.each(
+          attributes,
+          |a| a match {
+            Named(name, value) -> rows.attribute(name, value())
+            Flag(name, value)  -> rows.flag(name, value())
+            On(name, _)        -> rows.listen(name)
+          },
+        )
+      }
+      if todo > 0 { rows.close(todo != 2) }
     }
   }
 }
@@ -509,18 +539,22 @@ fn parts[V: Immediate, H](node: Node[V, H], found: List[Node[V, H]]) -> List[Nod
 
 type Line[K, A](row: Row, key: K, item: A)
 
-## The rows of a list in their order. `by_id` is made when it is first asked for.
-type Lines[K, A](all: List[Line[K, A]], by_id: Option[Map[Int, Line[K, A]]])
+## The rows of a list in their order. `table` has them too, and is made when it is first asked for.
+type Lines[K, A](all: List[Line[K, A]], table: Option[Array[Line[K, A]]])
 
-fn find[K, A](list: use State.State[Lines[K, A]], id: Int) -> Option[Line[K, A]] {
+fn find[K, A](list: use State.State[Lines[K, A]], id: Int, index: Int) -> Option[Line[K, A]] {
   lines = list.get()
-  lines.by_id match {
-    Some(known) -> Map.get(known, id)
+  table = lines.table match {
+    Some(table) -> table
     None -> {
-      known = List.fold(lines.all, Map.empty(), |m, line| Map.insert(m, js_row_id(line.row), line))
-      list.set(Lines(by_id: Some(known), ..lines))
-      Map.get(known, id)
+      table = Array.from_list(lines.all)
+      list.set(Lines(table: Some(table), ..lines))
+      table
     }
+  }
+  Array.get(table, index) match {
+    Some(line) where js_row_id(line.row) == id -> Some(line)
+    _                                          -> None
   }
 }
 
@@ -539,7 +573,7 @@ fn list_of[A: Eq, K: Ord, V: Immediate, H](
   scoped with screen = Screen
   at = canvas.at()
   id = canvas.reader(at)
-  scoped with list = State.State[Lines[K, A]](Lines(all: [], by_id: None))
+  scoped with list = State.State[Lines[K, A]](Lines(all: [], table: None))
   scoped with tasks = Tasks(), rows = RowsOf(screen, Drawing)
 
   start_parts = |line: Line[K, A], draw_row: fn(use ReadState[A]) -> () fails {} uses {
@@ -605,7 +639,8 @@ fn list_of[A: Eq, K: Ord, V: Immediate, H](
   }
   # What the components in a row read is told once `list` has it.
   settle = |lines: List[Line[K, A]]| {
-    list.set(Lines(all: lines, by_id: None))
+    list.set(Lines(all: lines, table: None))
+    rows.settle()
     List.each(lines, |line| rows.wrote(line.row))
   }
 
@@ -668,28 +703,44 @@ fn list_of[A: Eq, K: Ord, V: Immediate, H](
     settle(lines)
   }
 
-  # A row read a state that was written.
-  again = |line: Line[K, A]| {
+  # Rows read a state that was written: that of `first`, and those that are to be drawn next. The
+  # result is what comes after them, or -1.
+  again = |first: Line[K, A]| {
     draw_row = render()
-    if !drawn(line, draw_row) {
-      rows.remove(line.row)
-      new = made(line.key, line.item, draw_row)
-      lines = List.map(
-        list.get().all,
-        |l| if js_row_id(l.row) == js_row_id(line.row) { new } else { l },
-      )
-      rows.order(at, List.map(lines, |l| l.row))
-      settle(lines)
+    with item_now = State.State(first.item) {
+      with item = Reads(item_now), Rows by rows {
+        loop one(line: first) {
+          item_now.set(line.item)
+          rows.resume(line.row)
+          draw_row(item)
+          if !rows.end(line.row) {
+            rows.remove(line.row)
+            new = made(line.key, line.item, draw_row)
+            lines = List.map(
+              list.get().all,
+              |l| if js_row_id(l.row) == js_row_id(line.row) { new } else { l },
+            )
+            rows.order(at, List.map(lines, |l| l.row))
+            settle(lines)
+          }
+          more = screen.more()
+          (if more < 0 || more == id { None } else { find(list, more, rows.index(more)) }) match {
+            Some(line) -> one(line)
+            None       -> more
+          }
+        }
+      }
     }
   }
 
   update()
   loop turn(it: screen.next()) {
-    if it == id {
+    more = if it == id {
       update()
+      screen.more()
     } else {
-      find(list, it) match {
-        None -> ()
+      find(list, it, rows.index(it)) match {
+        None -> screen.more()
         Some(line) -> if screen.action() < 0 {
           again(line)
         } else {
@@ -698,11 +749,10 @@ fn list_of[A: Eq, K: Ord, V: Immediate, H](
           tasks.start(|| {
             with item = Current(line, list), Rows by RowsOf(screen, task) { draw_row(item) }
           })
-          ()
+          screen.more()
         }
       }
     }
-    more = screen.more()
     turn(if more < 0 { screen.next() } else { more })
   }
 }
