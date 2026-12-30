@@ -37,14 +37,68 @@ fn js_region(at: Place) -> Place
 @external(js, "./kernel.mjs", "clear")
 fn js_clear(region: Place) -> Array[Int]
 
-@external(js, "./kernel.mjs", "remove")
-fn js_remove(region: Place) -> ()
+@external
+type Row
+
+@external(js, "./kernel.mjs", "newRow")
+fn js_new_row(mail: Mail, list: Place) -> Row
+
+@external(js, "./kernel.mjs", "rowId")
+pure fn js_row_id(row: Row) -> Int
+
+@external(js, "./kernel.mjs", "beginRow")
+fn js_begin_row(row: Row) -> ()
+
+@external(js, "./kernel.mjs", "endRow")
+fn js_end_row(row: Row) -> Bool
+
+@external(js, "./kernel.mjs", "rowOpen")
+fn js_row_open(tag: String) -> ()
+
+@external(js, "./kernel.mjs", "rowClose")
+fn js_row_close() -> ()
+
+@external(js, "./kernel.mjs", "rowText")
+fn js_row_text(value: String) -> ()
+
+@external(js, "./kernel.mjs", "rowAttribute")
+fn js_row_attribute(name: String, value: String) -> ()
+
+@external(js, "./kernel.mjs", "rowFlag")
+fn js_row_flag(name: String, on: Bool) -> ()
+
+@external(js, "./kernel.mjs", "rowListen")
+fn js_row_listen(name: String) -> ()
+
+@external(js, "./kernel.mjs", "rowPart")
+fn js_row_part() -> ()
+
+@external(js, "./kernel.mjs", "rowParts")
+fn js_row_parts(row: Row) -> Array[Place]
+
+@external(js, "./kernel.mjs", "readRow")
+fn js_read_row(row: Row) -> ()
+
+@external(js, "./kernel.mjs", "wroteRow")
+fn js_wrote_row(row: Row) -> ()
+
+@external(js, "./kernel.mjs", "removeRow")
+fn js_remove_row(row: Row) -> ()
+
+@external(js, "./kernel.mjs", "clearRows")
+fn js_clear_rows(list: Place) -> ()
+
+@external(js, "./kernel.mjs", "action")
+fn js_action(mail: Mail) -> Int
+
+@external(js, "./kernel.mjs", "more")
+fn js_more(mail: Mail) -> Int
 
 @external(js, "./kernel.mjs", "setText")
 fn js_set_text(region: Place, value: String) -> Array[Int]
 
 @external(js, "./kernel.mjs", "order")
-fn js_order(at: Place, regions: Array[Place]) -> ()
+fn js_order(list: Place, rows: Array[Row]) -> ()
 
 @external(js, "./kernel.mjs", "setAttribute")
 fn js_set_attribute(at: Place, name: String, value: String) -> ()
@@ -99,9 +153,9 @@ fn js_wrote(cell: Cell) -> ()
 
 # States.
 
-## A state that the page follows: `scoped with count = Calyx.State(0)`. It provides the ordinary
+## A state that the page follows: `scoped with count = ReactiveState(0)`. It provides the ordinary
 ## effect `State`, so a function that takes a `use State[Int]` knows nothing of Calyx.
-pub dyn handler State[S](initial: S) -> State.State[S] {
+pub dyn handler ReactiveState[S](initial: S) -> State.State[S] {
   cell = js_cell()
   scoped with value = State.State(initial)
   provide {
@@ -132,21 +186,25 @@ dyn handler Reads[S](state: use State.State[S]) -> ReadState[S] {
   }
 }
 
-dyn handler Row[K: Ord, A](
-  cell: Cell,
-  key: K,
-  first: A,
-  items: use State.State[Map[K, A]],
-) -> ReadState[A] {
+## The item of a row while the row is drawn.
+handler Fixed[A](item: A): ReadState[A] {
+  init(item: A) { Self(item:) }
+
+  fn get() { self.item }
+}
+
+## The item that a row has now, for what outlives the drawing: a handler of an event, and the
+## components in the row.
+dyn handler Current[K, A](line: Line[K, A], list: use State.State[Lines[K, A]]) -> ReadState[A] {
   # What a handler that is still running reads after the row is gone.
-  scoped with last = State.State(first)
+  scoped with last = State.State(line.item)
   provide {
     fn get() {
-      js_read(cell)
-      Map.get(items.get(), key) match {
-        Some(item) -> {
-          last.set(item)
-          item
+      js_read_row(line.row)
+      find(list, js_row_id(line.row)) match {
+        Some(now) -> {
+          last.set(now.item)
+          now.item
         }
         None -> last.get()
       }
@@ -163,17 +221,66 @@ pub effect Canvas {
   fn text(at: Place, value: String) -> ()
   fn region(at: Place) -> Place
   fn clear(region: Place) -> List[Int]
-  fn remove(region: Place) -> ()
   fn set_text(region: Place, value: String) -> List[Int]
-  fn order(at: Place, regions: List[Place]) -> ()
   fn set_attribute(at: Place, name: String, value: String) -> ()
   fn set_flag(at: Place, name: String, on: Bool) -> ()
   fn listen(at: Place, name: String) -> Int
   fn reader(at: Place) -> Int
   fn begin(id: Int) -> ()
   fn end(id: Int) -> Bool
-  fn cell() -> Cell
-  fn wrote(cell: Cell) -> ()
+}
+
+## Draws the rows of a list.
+pub effect Rows {
+  ## What the row is run for.
+  fn task() -> RowTask
+  fn new(list: Place) -> Row
+  fn begin(row: Row) -> ()
+  fn end(row: Row) -> Bool
+  fn open(tag: String) -> ()
+  fn close() -> ()
+  fn text(value: String) -> ()
+  fn attribute(name: String, value: String) -> ()
+  fn flag(name: String, on: Bool) -> ()
+  fn listen(name: String) -> ()
+  fn part() -> ()
+  fn parts(row: Row) -> List[Place]
+  fn wrote(row: Row) -> ()
+  fn remove(row: Row) -> ()
+  fn clear(list: Place) -> ()
+  fn order(list: Place, rows: List[Row]) -> ()
+}
+
+## Drawing walks over the tree of a row. A closure of a row cannot be kept, since it holds the item
+## of the row, so the other two make the tree again and look for what is meant.
+pub enum RowTask {
+  Drawing
+  ## Runs the action with this number, and what the event says.
+  Acting(Int, String)
+  ## Shows the component with this number.
+  Showing(Int)
+}
+
+dyn handler RowsOf(screen: use Screen, task: RowTask) -> Rows {
+  mail = screen.mail()
+  provide {
+    fn task() { task }
+    fn new(list) { js_new_row(mail, list) }
+    fn begin(row) { js_begin_row(row) }
+    fn end(row) { js_end_row(row) }
+    fn open(tag) { js_row_open(tag) }
+    fn close() { js_row_close() }
+    fn text(value) { js_row_text(value) }
+    fn attribute(name, value) { js_row_attribute(name, value) }
+    fn flag(name, on) { js_row_flag(name, on) }
+    fn listen(name) { js_row_listen(name) }
+    fn part() { js_row_part() }
+    fn parts(row) { Array.to_list(js_row_parts(row)) }
+    fn wrote(row) { js_wrote_row(row) }
+    fn remove(row) { js_remove_row(row) }
+    fn clear(list) { js_clear_rows(list) }
+    fn order(list, rows) { js_order(list, Array.from_list(rows)) }
+  }
 }
 
 ## Waits for what happens to a component.
@@ -181,7 +288,12 @@ pub effect Screen {
   suspend fn next() -> Int
   suspend fn stopped() -> ()
   fn said() -> String
+  ## Which action of a row it was, or -1 when the row is to be drawn again.
+  fn action() -> Int
+  ## The next thing to draw again if it is of this component too, or -1.
+  fn more() -> Int
   fn alive() -> Bool
+  fn mail() -> Mail
 }
 
 ## `owns` is False for a computation beside the component at `place`.
@@ -197,9 +309,7 @@ dyn handler Slot(place: Place, owns: Bool) -> Screen + Canvas {
     fn text(at, value) { js_text(at, value) }
     fn region(at) { js_region(at) }
     fn clear(region) { Array.to_list(js_clear(region)) }
-    fn remove(region) { js_remove(region) }
     fn set_text(region, value) { Array.to_list(js_set_text(region, value)) }
-    fn order(at, regions) { js_order(at, Array.from_list(regions)) }
     fn set_attribute(at, name, value) { js_set_attribute(at, name, value) }
     fn set_flag(at, name, on) { js_set_flag(at, name, on) }
     fn listen(at, name) {
@@ -210,12 +320,13 @@ dyn handler Slot(place: Place, owns: Bool) -> Screen + Canvas {
     fn reader(at) { js_reader(mail, at) }
     fn begin(id) { js_begin(id) }
     fn end(id) { js_end(id) }
-    fn cell() { js_cell() }
-    fn wrote(cell) { js_wrote(cell) }
     fn next() { js_next(mail) }
     fn stopped() { js_stopped(mail) }
     fn said() { js_said(mail) }
+    fn action() { js_action(mail) }
+    fn more() { js_more(mail) }
     fn alive() { js_alive(mail) }
+    fn mail() { mail }
     release { js_close(mail) }
   }
 }
@@ -298,90 +409,319 @@ fn shown[K: Eq, V: Immediate, H](
   })
 }
 
-## A component for each of `items`. A row stays, with its states, while the list has an item with
-## its key, and moves when the order changes. `render` is given the item and ends with `show`. The
-## second item with the same key counts as another.
+## A row for each of `items`. A row stays, with the states of the components in it, while the list
+## has an item with its key, and moves when the order changes. `render` is given the item and ends
+## with `row`:
+##
+##   <each items={todos.get()} key={|t| t.id} render={|t| row(<li>#{t.get().title}</li>)} />
+##
+## A row is not a component, so that a long list is light. What has a state of its own is a `part`
+## in the row. The second item with the same key counts as another.
 pub fn each[A: Eq, K: Ord, V: Immediate, H](
   items: fn() -> List[A] fails {} uses { V },
   key: fn() -> (fn(A) -> K fails {} uses { V }) fails {} uses { V },
   render: fn() -> (fn(use ReadState[A]) -> () fails {} uses {
+    Rows,
     Canvas,
     Screen,
     Async,
     H,
   }) fails {} uses { V },
 ) -> Node[V, { V, H }] {
-  Part(|| rows(items, key, render))
+  Part(|| list_of(items, key, render))
 }
 
-type Line(place: Place, cell: Cell)
-
-## Each item with its key, and how many before it have the same key.
-fn numbered[A, K: Ord, V: Immediate](
-  items: List[A],
-  key: fn(A) -> K fails {} uses { V },
-) -> List[((K, Int), A)] uses { V } {
-  (_, found) = List.fold(items, (Map.empty(), []), |(seen, found), a| {
-    k = key(a)
-    n = Map.get(seen, k) |> Option.or(0)
-    (Map.insert(seen, k, n + 1), [((k, n), a), ..found])
-  })
-  List.reverse(found)
+## What `render` of `each` ends with.
+pub fn row[V: Immediate, H](node: Node[V, H]) -> () uses { Rows, Canvas, Screen, Async, V, H } {
+  rows <- Rows
+  rows.task() match {
+    Drawing -> walk(node)
+    Acting(n, said) -> List.get(actions(node, []) |> List.reverse, n) match {
+      Some(action) -> {
+        f = action()
+        f(said)
+      }
+      None -> ()
+    }
+    Showing(n) -> List.get(parts(node, []) |> List.reverse, n) match {
+      Some(part) -> show(part)
+      None       -> ()
+    }
+  }
 }
 
-fn rows[A: Eq, K: Ord, V: Immediate, H](
+fn walk[V: Immediate, H](node: Node[V, H]) -> () uses { Rows, V } {
+  rows <- Rows
+  node match {
+    Text(s)            -> rows.text(s)
+    Fragment(children) -> List.each(children, |child| walk(child()))
+    Part(_)            -> rows.part()
+    Keyed(_)           -> rows.part()
+    Element(tag, attributes, children) -> {
+      rows.open(tag)
+      List.each(children, |child| walk(child()))
+      List.each(
+        attributes,
+        |a| a match {
+          Named(name, value) -> rows.attribute(name, value())
+          Flag(name, value)  -> rows.flag(name, value())
+          On(name, _)        -> rows.listen(name)
+        },
+      )
+      rows.close()
+    }
+  }
+}
+
+## The actions of a row in the order of `walk`, the last first.
+fn actions[V: Immediate, H](
+  node: Node[V, H],
+  found: List[fn() -> (fn(String) -> () fails {} uses { H }) fails {} uses { V }],
+) -> List[fn() -> (fn(String) -> () fails {} uses { H }) fails {} uses { V }] uses { V } {
+  node match {
+    Fragment(children) -> List.fold(children, found, |found, child| actions(child(), found))
+    Element(_, attributes, children) -> {
+      inside = List.fold(children, found, |found, child| actions(child(), found))
+      List.fold(
+        attributes,
+        inside,
+        |found, a| a match {
+          On(_, action) -> [action, ..found]
+          _             -> found
+        },
+      )
+    }
+    _                  -> found
+  }
+}
+
+## The components of a row in the order of `walk`, the last first.
+fn parts[V: Immediate, H](node: Node[V, H], found: List[Node[V, H]]) -> List[Node[V, H]]
+  uses { V } {
+  node match {
+    Part(_)                 -> [node, ..found]
+    Keyed(_)                -> [node, ..found]
+    Fragment(children)      -> List.fold(children, found, |found, child| parts(child(), found))
+    Element(_, _, children) -> List.fold(children, found, |found, child| parts(child(), found))
+    Text(_)                 -> found
+  }
+}
+
+type Line[K, A](row: Row, key: K, item: A)
+
+## The rows of a list in their order. `by_id` is made when it is first asked for.
+type Lines[K, A](all: List[Line[K, A]], by_id: Option[Map[Int, Line[K, A]]])
+
+fn find[K, A](list: use State.State[Lines[K, A]], id: Int) -> Option[Line[K, A]] {
+  lines = list.get()
+  lines.by_id match {
+    Some(known) -> Map.get(known, id)
+    None -> {
+      known = List.fold(lines.all, Map.empty(), |m, line| Map.insert(m, js_row_id(line.row), line))
+      list.set(Lines(by_id: Some(known), ..lines))
+      Map.get(known, id)
+    }
+  }
+}
+
+fn list_of[A: Eq, K: Ord, V: Immediate, H](
   items: fn() -> List[A] fails {} uses { V },
   key: fn() -> (fn(A) -> K fails {} uses { V }) fails {} uses { V },
   render: fn() -> (fn(use ReadState[A]) -> () fails {} uses {
+    Rows,
     Canvas,
     Screen,
     Async,
     H,
   }) fails {} uses { V },
-) -> () uses { Canvas, Screen, Async, V, H } {
+) -> () uses { Canvas, Screen, Async, Io, V, H } {
   canvas <- Canvas
-  screen <- Screen
+  scoped with screen = Screen
   at = canvas.at()
   id = canvas.reader(at)
-  scoped with table = State.State[Map[(K, Int), A]](Map.empty())
-  scoped with tasks = Tasks()
-  none: Map[(K, Int), Line] = Map.empty()
-  loop turn(lines: none) {
-    canvas.begin(id)
-    key_of = key()
-    keyed_items = numbered(items(), key_of)
-    draw_row = render()
-    canvas.end(id)
-    before = table.get()
-    now = Map.from_list(keyed_items)
-    table.set(now)
-    # The rows that are gone leave first.
-    List.each(Map.to_list(lines), |(k, line): ((K, Int), Line)| {
-      if !Map.contains(now, k) { canvas.remove(line.place) }
+  scoped with list = State.State[Lines[K, A]](Lines(all: [], by_id: None))
+  scoped with tasks = Tasks(), rows = RowsOf(screen, Drawing)
+
+  start_parts = |line: Line[K, A], draw_row: fn(use ReadState[A]) -> () fails {} uses {
+    Rows,
+    Canvas,
+    Screen,
+    Async,
+    H,
+  }| {
+    List.fold(rows.parts(line.row), 0, |n, place| {
+      tasks.start(|| {
+        run(place, || {
+          with item = Current(line, list), inner = Screen {
+            with RowsOf(inner, Showing(n)) { draw_row(item) }
+          }
+        })
+      })
+      n + 1
     })
-    (next, order) = List.fold(keyed_items, (none, []), |(next, order), (k, a)| {
-      line = Map.get(lines, k) match {
-        Some(line) -> {
-          old: Line = line
-          if Map.get(before, k) != Some(a) { canvas.wrote(old.cell) }
-          old
+    ()
+  }
+  # Whether the row is as its tree says now.
+  drawn = |line: Line[K, A], draw_row: fn(use ReadState[A]) -> () fails {} uses {
+    Rows,
+    Canvas,
+    Screen,
+    Async,
+    H,
+  }| {
+    rows.begin(line.row)
+    with item = Fixed(line.item), Rows by rows { draw_row(item) }
+    rows.end(line.row)
+  }
+  made = |k: K, a: A, draw_row: fn(use ReadState[A]) -> () fails {} uses {
+    Rows,
+    Canvas,
+    Screen,
+    Async,
+    H,
+  }| {
+    line = Line(row: rows.new(at), key: k, item: a)
+    drawn(line, draw_row)
+    start_parts(line, draw_row)
+    line
+  }
+  # The row for `a`, and whether it is another one, which is at the end then.
+  remade = |line: Line[K, A], a: A, draw_row: fn(use ReadState[A]) -> () fails {} uses {
+    Rows,
+    Canvas,
+    Screen,
+    Async,
+    H,
+  }| {
+    now = Line(item: a, ..line)
+    if line.item == a {
+      (line, False)
+    } else if drawn(now, draw_row) {
+      (now, False)
+    } else {
+      rows.remove(line.row)
+      (made(line.key, a, draw_row), True)
+    }
+  }
+  # What the components in a row read is told once `list` has it.
+  settle = |lines: List[Line[K, A]]| {
+    list.set(Lines(all: lines, by_id: None))
+    List.each(lines, |line| rows.wrote(line.row))
+  }
+
+  update = || {
+    canvas.begin(id)
+    now = items()
+    key_of = key()
+    draw_row = render()
+    keyed = List.map(now, |a| (key_of(a), a))
+    canvas.end(id)
+    # Mostly, the first rows are those of before.
+    (same, left, others, moved) = loop next(
+      lines: list.get().all,
+      items: keyed,
+      same: [],
+      moved: False,
+    ) {
+      (lines, items) match {
+        ([line, ..lines], [(k, a), ..items]) where line.key == k -> {
+          (now, other) = remade(line, a, draw_row)
+          next(lines, items, [now, ..same], moved || other)
         }
-        None -> {
-          new = Line(place: canvas.region(at), cell: canvas.cell())
+        _ -> (same, lines, items, moved)
+      }
+    }
+    (all, moved) = if List.is_empty(left) {
+      (List.fold(others, same, |all, (k, a)| [made(k, a, draw_row), ..all]), moved)
+    } else if List.is_empty(others) {
+      if List.is_empty(same) {
+        rows.clear(at)
+      } else {
+        List.each(left, |line| rows.remove(line.row))
+      }
+      (same, moved)
+    } else {
+      (matched, gone) = match_rows(left, others)
+      # What is gone leaves before anything new comes.
+      if List.is_empty(same) && List.length(gone) == List.length(left) {
+        rows.clear(at)
+      } else {
+        List.each(gone, |line| rows.remove(line.row))
+      }
+      (
+        List.fold(
+          matched,
+          same,
+          |all, (known, k, a)| known match {
+            Some(line) -> {
+              (now, _) = remade(line, a, draw_row)
+              [now, ..all]
+            }
+            None -> [made(k, a, draw_row), ..all]
+          },
+        ),
+        True,
+      )
+    }
+    lines = List.reverse(all)
+    if moved { rows.order(at, List.map(lines, |line| line.row)) }
+    settle(lines)
+  }
+
+  # A row read a state that was written.
+  again = |line: Line[K, A]| {
+    draw_row = render()
+    if !drawn(line, draw_row) {
+      rows.remove(line.row)
+      new = made(line.key, line.item, draw_row)
+      lines = List.map(
+        list.get().all,
+        |l| if js_row_id(l.row) == js_row_id(line.row) { new } else { l },
+      )
+      rows.order(at, List.map(lines, |l| l.row))
+      settle(lines)
+    }
+  }
+
+  update()
+  loop turn(it: screen.next()) {
+    if it == id {
+      update()
+    } else {
+      find(list, it) match {
+        None -> ()
+        Some(line) -> if screen.action() < 0 {
+          again(line)
+        } else {
+          task = Acting(screen.action(), screen.said())
+          draw_row = render()
           tasks.start(|| {
-            run(new.place, || {
-              with item = Row(new.cell, k, a, table) { draw_row(item) }
-            })
+            with item = Current(line, list), Rows by RowsOf(screen, task) { draw_row(item) }
           })
-          new
+          ()
         }
       }
-      (Map.insert(next, k, line), [line.place, ..order])
-    })
-    canvas.order(at, List.reverse(order))
-    screen.next()
-    turn(next)
+    }
+    more = screen.more()
+    turn(if more < 0 { screen.next() } else { more })
   }
+}
+
+## Each of `items` with the row that has its key, if any, and the rows that are left.
+fn match_rows[K: Ord, A](
+  lines: List[Line[K, A]],
+  items: List[(K, A)],
+) -> (List[(Option[Line[K, A]], K, A)], List[Line[K, A]]) {
+  known = List.fold(List.reverse(lines), Map.empty(), |known, line| {
+    Map.insert(known, line.key, [line, ..Map.get(known, line.key) |> Option.or([])])
+  })
+  (matched, known) = List.fold(items, ([], known), |(matched, known), (k, a)| {
+    Map.get(known, k) match {
+      Some([line, ..rest]) -> ([(Some(line), k, a), ..matched], Map.insert(known, k, rest))
+      _                    -> ([(None, k, a), ..matched], known)
+    }
+  })
+  (List.reverse(matched), List.flatten(List.map(Map.to_list(known), |(_, lines)| lines)))
 }
 
 ## Runs `body` with what `f` computes, which follows the states that `f` reads. What reads it is
@@ -398,7 +738,7 @@ pub fn memo[S: Eq, V: Immediate, H](
   slot.begin(id)
   first = f()
   slot.end(id)
-  scoped with value = State(first)
+  scoped with value = ReactiveState(first)
   scoped with result = Reads(value), tasks = Tasks()
   tasks.start(|| {
     loop turn() {

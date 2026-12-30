@@ -1,6 +1,6 @@
 import Calyx
 import Calyx.Html.{button, checkbox, div, form, h1, input, li, p, span, submit, ul}
-import Calyx.{Node, ReadState, each, part, show, text, when}
+import Calyx.{Node, ReactiveState, ReadState, each, part, row, show, text, when}
 import Std.Clock.{Clock, SystemClock}
 import Std.State.{State}
 
@@ -27,8 +27,8 @@ pub fn remove(todos: use State[List[Todo]], id: Int) {
 fn app[V: Immediate, H]() -> Node[V, { Clock, H }] {
   part(|| {
     clock <- Clock
-    scoped with todos = Calyx.State([Todo(1, "water the plants", False), Todo(2, "read", True)])
-    scoped with draft = Calyx.State(""), saving = Calyx.State(False)
+    scoped with todos = ReactiveState([Todo(1, "water the plants", False), Todo(2, "read", True)])
+    scoped with draft = ReactiveState(""), saving = ReactiveState(False)
     save = || {
       # As if a server took a while.
       saving.set(True)
@@ -57,7 +57,7 @@ fn app[V: Immediate, H]() -> Node[V, { Clock, H }] {
           <each
             items={todos.get()}
             key={|t| t.id}
-            render={|todo| show(
+            render={|todo| row(
               <li class="">
                 <checkbox
                   class=""

@@ -18,9 +18,26 @@ class FakeNode {
     this.childNodes = [];
     this.parentNode = null;
   }
+  get nodeType() {
+    return this.tag === null ? 3 : 1;
+  }
+  get firstChild() {
+    return this.childNodes[0] ?? null;
+  }
+  get lastChild() {
+    return this.childNodes.at(-1) ?? null;
+  }
   get nextSibling() {
     const all = this.parentNode?.childNodes ?? [];
     return all[all.indexOf(this) + 1] ?? null;
+  }
+  get previousSibling() {
+    const all = this.parentNode?.childNodes ?? [];
+    return all[all.indexOf(this) - 1] ?? null;
+  }
+  set textContent(_) {
+    for (const node of this.childNodes) node.parentNode = null;
+    this.childNodes = [];
   }
   insertBefore(node, next) {
     node.remove();
@@ -62,6 +79,7 @@ class Place {
     if (owner === undefined || start !== null || owner === null) {
       this.regions = new Set();
       this.readers = new Set();
+      this.count = 0; // for the position of the next row
       this.mail = null;
       this.dead = false;
       this.closing = 0; // components below that were told to stop and have not ended
@@ -107,17 +125,40 @@ export function region(place) {
 }
 
 function drop(region, top, ids) {
-  for (const id of region.readers) {
-    forget(id);
-    ids.push(id);
+  if (region instanceof Row) {
+    forget(region.id);
+    if (region.regions === null) return;
+  } else {
+    for (const id of region.readers) {
+      forget(id);
+      ids.push(id);
+    }
+    region.readers.clear();
   }
-  region.readers.clear();
   for (const r of region.regions) {
     r.dead = true;
     drop(r, top, ids);
-    if (r.mail !== null) stop(r.mail, top);
+    if (r instanceof Place && r.mail !== null) stop(r.mail, top);
   }
   region.regions.clear();
+}
+
+function empty(region) {
+  const { node, start, end } = region;
+  if (start === null || (node.firstChild === start && node.lastChild === end)) {
+    // It is all of its element.
+    node.textContent = "";
+    if (start !== null) {
+      node.insertBefore(start, null);
+      node.insertBefore(end, null);
+    }
+    return;
+  }
+  for (let n = start.nextSibling; n !== end; ) {
+    const next = n.nextSibling;
+    n.remove();
+    n = next;
+  }
 }
 
 // Takes everything out of a region, and gives the ids of the readers that are gone.
@@ -125,26 +166,31 @@ export function clear(region) {
   const ids = [];
   drop(region, region, ids);
   region.text = null;
-  const stopAt = region.end;
-  let node = region.start === null ? region.node.childNodes[0] ?? null : region.start.nextSibling;
-  while (node !== stopAt && node !== null) {
-    const next = node.nextSibling;
-    node.remove();
-    node = next;
-  }
+  empty(region);
   return ids;
 }
 
-export function remove(region) {
-  const ids = [];
-  const owner = region.owner;
-  region.dead = true;
-  drop(region, region, ids);
-  if (region.mail !== null) stop(region.mail, region);
-  clear(region);
-  region.start.remove();
-  region.end.remove();
-  owner.regions.delete(region);
+export function removeRow(r) {
+  r.dead = true;
+  drop(r, r.owner, []);
+  const { last } = r;
+  for (let node = r.first; node !== null; ) {
+    const next = node === last ? null : node.nextSibling;
+    node.remove();
+    node = next;
+  }
+  r.owner.regions.delete(r);
+}
+
+// Takes all the rows out of a list. The list stays.
+export function clearRows(list) {
+  for (const r of list.regions) {
+    r.dead = true;
+    drop(r, list, []);
+  }
+  list.regions.clear();
+  list.count = 0;
+  empty(list);
 }
 
 // Makes a region hold one text, without a new node when it did before.
@@ -159,43 +205,256 @@ export function setText(region, value) {
   return [];
 }
 
-// Puts the regions, all in `place`, in this order. Those in the longest run that is in order
-// already stay where they are.
-export function order(place, regions) {
-  const now = new Map();
-  let i = 0;
-  for (const r of place.regions) now.set(r, i++);
-  const was = regions.map((r) => now.get(r));
-  if (was.every((n, k) => k === 0 || was[k - 1] < n)) return;
+// Rows.
+//
+// A row of a list is not a component. It is drawn by a walk over its tree, and drawn again by the
+// same walk, which compares what it says with `slots`, what it said before, and writes to the page
+// only what differs. When the walk finds another tree than before, the row is made anew.
+
+const SUB = Symbol("sub");
+const END = Symbol("end");
+const ON = Symbol("on");
+
+class Row {
+  constructor(mail, list) {
+    this.id = ids++;
+    this.mail = mail;
+    this.owner = list; // the region of the list
+    this.first = null;
+    this.last = null;
+    this.slots = [];
+    this.at = 0; // the next slot of the walk
+    this.drawn = false;
+    this.same = true; // the walk found the tree of before
+    this.actions = 0;
+    this.cells = null; // what it read
+    this.cell = null; // its item, for the components in it
+    this.regions = null; // the components in it
+    this.position = list.count++;
+    this.dead = list.dead;
+    this.closing = 0;
+    this.outer = null;
+    this.svg = list.svg;
+  }
+}
+
+let row = null; // the row of the walk
+let parents = []; // the elements around, the last one is where nodes go
+let parent = null;
+let before = null; // where nodes go in `parent`, for the root of a row
+
+export function newRow(mail, list) {
+  const made = new Row(mail, list);
+  readers.set(made.id, made);
+  list.regions.add(made);
+  return made;
+}
+
+export const rowId = (r) => r.id;
+
+export function beginRow(r) {
+  row = r;
+  r.at = 0;
+  r.actions = 0;
+  r.same = true;
+  if (!r.drawn) {
+    parent = r.owner.node;
+    before = r.owner.end;
+    r.last = before === null ? parent.lastChild : before.previousSibling;
+  }
+  beginReader(r);
+}
+
+// Whether the row is as its tree says. If not, it is to be made anew.
+export function endRow(r) {
+  endReader(r);
+  row = null;
+  parents = [];
+  if (r.drawn) return r.same && r.at === r.slots.length;
+  // Its nodes are those after what was the last one.
+  const last = before === null ? parent.lastChild : before.previousSibling;
+  const first = r.last === null ? parent.firstChild : r.last.nextSibling;
+  if (first !== null && first === last && first.nodeType === 1) {
+    r.first = first;
+    r.last = first;
+  } else {
+    // What is in it can come and go, so its ends are marked.
+    const start = doc.createTextNode("");
+    const end = doc.createTextNode("");
+    parent.insertBefore(start, r.last === null ? parent.firstChild : r.last.nextSibling);
+    parent.insertBefore(end, before);
+    r.first = start;
+    r.last = end;
+  }
+  r.drawn = true;
+  parent = null;
+  before = null;
+  return true;
+}
+
+function putInRow(node) {
+  parent.insertBefore(node, parents.length === 0 ? before : null);
+}
+
+export function rowOpen(tag) {
+  const r = row;
+  if (r.drawn) {
+    if (!r.same) return;
+    if (r.slots[r.at + 1] !== tag) return void (r.same = false);
+    parents.push(parent);
+    parent = r.slots[r.at];
+    r.at += 2;
+    return;
+  }
+  const svg = tag === "svg" || r.svg || parent.namespaceURI === SVG;
+  const node = svg ? doc.createElementNS(SVG, tag) : doc.createElement(tag);
+  putInRow(node);
+  parents.push(parent);
+  parent = node;
+  r.slots.push(node, tag);
+}
+
+export function rowClose() {
+  const r = row;
+  if (r.drawn) {
+    if (!r.same) return;
+    if (r.slots[r.at] !== END) return void (r.same = false);
+    r.at++;
+  } else r.slots.push(END);
+  parent = parents.pop();
+}
+
+export function rowText(value) {
+  const r = row;
+  if (r.drawn) {
+    if (!r.same) return;
+    const node = r.slots[r.at];
+    if (node?.nodeType !== 3) return void (r.same = false);
+    if (r.slots[r.at + 1] !== value) {
+      node.data = value;
+      r.slots[r.at + 1] = value;
+    }
+    r.at += 2;
+    return;
+  }
+  const node = doc.createTextNode(value);
+  putInRow(node);
+  r.slots.push(node, value);
+}
+
+function rowSet(name, value, set) {
+  const r = row;
+  if (r.drawn) {
+    if (!r.same) return;
+    if (r.slots[r.at] !== name) return void (r.same = false);
+    if (r.slots[r.at + 1] !== value) {
+      set({ node: parent }, name, value);
+      r.slots[r.at + 1] = value;
+    }
+    r.at += 2;
+    return;
+  }
+  if (value !== "" && value !== false) set({ node: parent }, name, value);
+  r.slots.push(name, value);
+}
+
+export const rowAttribute = (name, value) => rowSet(name, value, setAttribute);
+export const rowFlag = (name, on) => rowSet(name, on, setFlag);
+
+// One function for every row: what an element does is noted on it.
+function onRowEvent(event) {
+  const on = event.currentTarget[ON];
+  const name = event.type;
+  if (name === "submit") event.preventDefault?.();
+  if (on.row.dead) return;
+  tell(on.row.mail, { id: on.row.id, action: on.actions[name], text: payload(name, event), row: on.row });
+}
+
+export function rowListen(name) {
+  const r = row;
+  const action = r.actions++;
+  if (r.drawn) {
+    if (!r.same) return;
+    if (r.slots[r.at] !== ON || r.slots[r.at + 1] !== name) return void (r.same = false);
+    r.at += 2;
+    return;
+  }
+  parent[ON] ??= { row: r, actions: {} };
+  parent[ON].actions[name] = action;
+  parent.addEventListener(name, onRowEvent);
+  r.slots.push(ON, name);
+}
+
+// A component in a row, which gets a region.
+export function rowPart() {
+  const r = row;
+  if (r.drawn) {
+    if (!r.same) return;
+    if (r.slots[r.at] !== SUB) r.same = false;
+    r.at++;
+    return;
+  }
+  r.slots.push(SUB);
+  const start = doc.createTextNode("");
+  const end = doc.createTextNode("");
+  putInRow(start);
+  putInRow(end);
+  r.regions ??= new Set();
+  r.regions.add(new Place(parent, start, end, r, parent.namespaceURI === SVG));
+}
+
+export const rowParts = (r) => (r.regions === null ? [] : [...r.regions]);
+
+// The item of a row, as the components in it read it.
+export function readRow(r) {
+  if (reading !== null && reading !== r) read((r.cell ??= new Set()));
+}
+
+export function wroteRow(r) {
+  if (r.cell !== null && r.cell.size > 0) wrote(r.cell);
+}
+
+const firstOf = (r) => r.first ?? r.start;
+const lastOf = (r) => r.last ?? r.end;
+
+// Puts the rows, all of `list`, in this order. Those in the longest run that is in order already
+// stay where they are.
+export function order(list, rows) {
+  const n = rows.length;
+  let sorted = true;
+  for (let k = 1; k < n && sorted; k++) sorted = rows[k - 1].position < rows[k].position;
+  if (sorted) return;
   const tails = [];
-  const before = new Array(was.length);
-  for (let k = 0; k < was.length; k++) {
+  const prior = new Array(n);
+  for (let k = 0; k < n; k++) {
     let lo = 0;
     let hi = tails.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (was[tails[mid]] < was[k]) lo = mid + 1;
+      if (rows[tails[mid]].position < rows[k].position) lo = mid + 1;
       else hi = mid;
     }
-    before[k] = lo > 0 ? tails[lo - 1] : -1;
+    prior[k] = lo > 0 ? tails[lo - 1] : -1;
     tails[lo] = k;
   }
   const stay = new Set();
-  for (let k = tails.at(-1) ?? -1; k >= 0; k = before[k]) stay.add(k);
-  let next = place.end;
-  for (let k = regions.length - 1; k >= 0; k--) {
-    const r = regions[k];
+  for (let k = tails.at(-1); k >= 0; k = prior[k]) stay.add(k);
+  let next = list.end;
+  for (let k = n - 1; k >= 0; k--) {
+    const r = rows[k];
     if (!stay.has(k)) {
-      let node = r.start;
+      const last = lastOf(r);
+      let node = firstOf(r);
       while (node !== null) {
-        const after = node === r.end ? null : node.nextSibling;
-        place.node.insertBefore(node, next);
+        const after = node === last ? null : node.nextSibling;
+        list.node.insertBefore(node, next);
         node = after;
       }
     }
-    next = r.start;
+    next = firstOf(r);
+    r.position = k;
   }
-  place.regions = new Set(regions);
+  list.count = n;
 }
 
 // Attributes.
@@ -229,11 +488,30 @@ function payload(name, event) {
 export function listen(mail, place, name, id) {
   place.node.addEventListener(name, (event) => {
     if (name === "submit") event.preventDefault?.();
-    if (mail.dead) return;
-    const said = { id, text: payload(name, event) };
-    if (mail.wake !== null && busy !== mail) wake(mail, said);
-    else mail.events.push(said);
+    if (!mail.dead) tell(mail, { id, action: 0, text: payload(name, event), row: null });
   });
+}
+
+function tell(mail, said) {
+  mail.events.push(said);
+  if (mail.wake !== null) wakeWithEvent(mail);
+}
+
+// What happened to a row that is gone since is dropped. An action is known by its number in the
+// tree of the row, so a row that is to be drawn again is drawn first: if its tree is another one
+// then, it is made anew, and what happened to the old one is dropped too.
+function wakeWithEvent(mail) {
+  while (mail.events.length > 0) {
+    const said = mail.events[0];
+    if (said.row !== null && !said.row.dead && dirty.delete(said.row.id)) {
+      wake(mail, { id: said.row.id, action: -1, text: "" });
+      return;
+    }
+    mail.events.shift();
+    if (said.row?.dead) continue;
+    wake(mail, said);
+    return;
+  }
 }
 
 // Components. Each has a mailbox, which its task waits on.
@@ -265,7 +543,7 @@ function wakeReady() {
 }
 
 export function open(place, owns) {
-  const mail = { place, dead: place.dead, closed: false, wake: null, stop: null, events: [], text: "", holders: [] };
+  const mail = { place, dead: place.dead, closed: false, wake: null, stop: null, events: [], text: "", action: -1, holders: [] };
   if (owns) place.mail = mail;
   return mail;
 }
@@ -305,28 +583,28 @@ function wake(mail, said) {
   const resolve = mail.wake;
   mail.wake = null;
   mail.text = said.text;
+  mail.action = said.action;
   resolve(said.id);
 }
 
 // Waits for an event or for something to draw again, and gives its id.
 export function next(mail, signal) {
   release(mail);
-  if (mail.events.length > 0) {
-    const said = mail.events.shift();
-    mail.text = said.text;
-    return said.id;
-  }
   signal.addEventListener("abort", () => {
     mail.wake = null;
     release(mail);
   }, { once: true });
   return new Promise((resolve) => {
     mail.wake = resolve;
+    wakeWithEvent(mail);
     pump();
   });
 }
 
 export const said = (mail) => mail.text;
+
+// Which action of a row it was, or -1 when the row is to be drawn again.
+export const action = (mail) => mail.action;
 
 // States and their readers.
 
@@ -339,7 +617,7 @@ let pumping = false;
 
 export function reader(mail, place) {
   const id = ids++;
-  readers.set(id, { id, mail, cells: new Set(), outer: null });
+  readers.set(id, { id, mail, cells: null, outer: null });
   regionOf(place).readers.add(id);
   return id;
 }
@@ -349,26 +627,34 @@ export const listener = () => ids++;
 function forget(id) {
   const r = readers.get(id);
   if (r === undefined) return;
-  for (const cell of r.cells) cell.delete(id);
+  if (r.cells !== null) for (const cell of r.cells) cell.delete(id);
   readers.delete(id);
   dirty.delete(id);
 }
 
-export function begin(id) {
-  const r = readers.get(id);
-  for (const cell of r.cells) cell.delete(id);
-  r.cells.clear();
-  dirty.delete(id);
+function beginReader(r) {
+  if (r.cells !== null && r.cells.size > 0) {
+    for (const cell of r.cells) cell.delete(r.id);
+    r.cells.clear();
+  }
+  dirty.delete(r.id);
   r.outer = reading;
   reading = r;
 }
 
+function endReader(r) {
+  if (reading !== r) throw new Error("the page was drawn by something that waits");
+  reading = r.outer;
+  r.outer = null;
+}
+
+export const begin = (id) => beginReader(readers.get(id));
+
 // Whether anything was read.
 export function end(id) {
   const r = readers.get(id);
-  reading = r.outer;
-  r.outer = null;
-  return r.cells.size > 0;
+  endReader(r);
+  return r.cells !== null && r.cells.size > 0;
 }
 
 export const cell = () => new Set();
@@ -376,12 +662,12 @@ export const cell = () => new Set();
 export function read(cell) {
   if (reading === null) return;
   cell.add(reading.id);
-  reading.cells.add(cell);
+  (reading.cells ??= new Set()).add(cell);
 }
 
 export function wrote(cell) {
   if (reading !== null) throw new Error("a state was written while the page is drawn; write it in the handler of an event");
-  for (const id of cell) dirty.add(id);
+  for (const id of cell) mark(id);
   pump();
 }
 
@@ -404,13 +690,61 @@ function pump() {
 // the component, so what is about to leave the page is not drawn with a state that it does not
 // fit.
 function deliver() {
-  if (busy !== null || dirty.size === 0) return;
-  const id = Math.min(...dirty);
+  if (busy !== null) return;
+  const id = oldest();
+  if (id < 0) return;
   const { mail } = readers.get(id);
   if (mail.wake === null) return; // `next` comes back here
   dirty.delete(id);
   busy = mail;
-  wake(mail, { id, text: "" });
+  wake(mail, { id, action: -1, text: "" });
+}
+
+// The next thing to draw again, if it is of the same component, so that a component with many does
+// not wait for each. -1 if there is none.
+export function more(mail) {
+  const id = oldest();
+  if (id < 0 || readers.get(id).mail !== mail) return -1;
+  if (busy !== null && busy !== mail) return -1;
+  dirty.delete(id);
+  mail.action = -1;
+  return id;
+}
+
+// `dirty` as a heap, in which some are not in `dirty` any more.
+const heap = [];
+
+function mark(id) {
+  if (dirty.has(id)) return;
+  dirty.add(id);
+  let i = heap.length;
+  while (i > 0) {
+    const up = (i - 1) >> 1;
+    if (heap[up] <= id) break;
+    heap[i] = heap[up];
+    i = up;
+  }
+  heap[i] = id;
+}
+
+function oldest() {
+  while (heap.length > 0) {
+    if (dirty.has(heap[0])) return heap[0];
+    const id = heap.pop();
+    const n = heap.length;
+    if (n === 0) break;
+    let i = 0;
+    for (;;) {
+      let down = 2 * i + 1;
+      if (down >= n) break;
+      if (down + 1 < n && heap[down + 1] < heap[down]) down++;
+      if (heap[down] >= id) break;
+      heap[i] = heap[down];
+      i = down;
+    }
+    heap[i] = id;
+  }
+  return -1;
 }
 
 // Tests.
@@ -457,6 +791,6 @@ export function fire(place, name, label, value) {
   const node = find(place.node, name, label);
   if (node === null) return false;
   if (name === "input") node.value = value;
-  node.listeners.get(name)({ currentTarget: node, key: value });
+  node.listeners.get(name)({ type: name, currentTarget: node, key: value });
   return true;
 }

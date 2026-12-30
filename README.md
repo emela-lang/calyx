@@ -7,12 +7,12 @@ version may change how it is used.
 ```emela
 import Calyx
 import Calyx.Html.{button}
-import Calyx.{Node, part, show, text}
+import Calyx.{Node, ReactiveState, part, show, text}
 import Std.State.{State}
 
 fn counter[V: Immediate, H]() -> Node[V, H] {
   part(|| {
-    scoped with count = Calyx.State(0)
+    scoped with count = ReactiveState(0)
     show(<button class="" disabled={False} on_click={|| bump(count)}>#{count.get()}</button>)
   })
 }
@@ -28,7 +28,8 @@ fn bump(count: use State[Int]) {
 - `show` does not return while the component is on the page. So what is opened before it with
   `scoped with` lives as long as the component: a state, a connection, a group of tasks. Its
   `release` runs when the component leaves.
-- The handler of an event can wait. It is stopped when its component leaves the page.
+- The handler of an event can wait. It is stopped when its component leaves the page. That of a row
+  of `each` belongs to the component around the list, so it goes on when the row is removed.
 - What draws cannot wait: `clock.sleep` in a text is a compile error.
 
 ## In place of an effect hook
@@ -47,12 +48,12 @@ With `keyed`, what the old component opened is closed before the new one opens a
 
 | | |
 |---|---|
-| `Calyx.State(initial)` | A state that the page follows. It provides the `State` of `Std.State` |
+| `ReactiveState(initial)` | A state that the page follows. It provides the `State` of `Std.State` |
 | `part(\|\| { ... show(...) })` | A component |
 | `Calyx.memo(\|\| ..., \|x\| ...)` | A computation. Its readers are drawn again only when the result is another |
 | `<when on={...}>` | Its children, kept while `on` stays true |
 | `<keyed by={...} view={...} />` | Drawn anew when `by` is another value |
-| `<each items={...} key={...} render={...} />` | A component for each item, kept by its key |
+| `<each items={...} key={...} render={\|x\| row(...)} />` | A row for each item, kept by its key. A row is not a component: what has a state is a `part` in it |
 | `Calyx.mount(\|\| app())` | Shows it in the element with the id `app` |
 | `Calyx.Html` | The elements |
 | `Calyx.Testing.page(\|\| app(), \|page\| ...)` | Clicks and types in a test, without a browser |
@@ -77,7 +78,7 @@ scoped-with = true
 
 ## Mind
 
-- Write `Calyx.State(0)`, not `State(0)`. The page does not follow the ordinary handler.
+- The page follows a `ReactiveState(0)`. It does not follow the ordinary `State(0)`.
 - `{if open.get() { <a_part /> } else { <b_part /> }}` makes the child anew each time that `open` is
   written, also with the same value. `<when>` and `<keyed>` do not.
 - Writing a state while the page is drawn is a defect.

@@ -2,7 +2,7 @@ import Std.Clock.{Clock, SystemClock}
 import Std.State.{State}
 import Std.Task.{Tasks}
 import Lib
-import Lib.{ReadState, Node, each, keyed, part, show, text, when}
+import Lib.{ReactiveState, ReadState, Node, each, keyed, part, row, show, text, when}
 import Html.{button, div, input, li, ul}
 import Testing
 
@@ -23,7 +23,7 @@ fn bump(count: use State[Int]) {
 
 fn counter[V: Immediate, H](name: fn() -> String fails {} uses { V }) -> Node[V, { V, H }] {
   part(|| {
-    scoped with count = Lib.State(0)
+    scoped with count = ReactiveState(0)
     show(<press on_click={|| bump(count)}>#{name()}#{count.get()}</press>)
   })
 }
@@ -50,7 +50,7 @@ fn a_text_follows_the_state() {
 
 fn parent[V: Immediate, H]() -> Node[V, H] {
   part(|| {
-    scoped with step = Lib.State(1)
+    scoped with step = ReactiveState(1)
     show(
       <plain><press on_click={|| bump(step)}>step</press><counter
         name={"s#{step.get()}:"}
@@ -70,7 +70,7 @@ fn a_child_follows_its_parent_and_keeps_its_state() {
 
 fn gate[V: Immediate, H]() -> Node[V, H] {
   part(|| {
-    scoped with n = Lib.State(0)
+    scoped with n = ReactiveState(0)
     show(
       <plain>
         <press on_click={|| bump(n)}>up</press>
@@ -133,7 +133,7 @@ fn chat[V: Immediate, H](id: Int) -> Node[V, { Log, Clock, H }] {
 
 fn rooms[V: Immediate, H]() -> Node[V, { Log, Clock, H }] {
   part(|| {
-    scoped with id = Lib.State(1), other = Lib.State(0)
+    scoped with id = ReactiveState(1), other = ReactiveState(0)
     show(
       <plain>
         <press on_click={|| bump(id)}>next</press>
@@ -181,7 +181,7 @@ fn a_component_that_is_still_opening_is_stopped() {
 fn slow[V: Immediate, H]() -> Node[V, { Clock, H }] {
   part(|| {
     clock <- Clock
-    scoped with n = Lib.State(0)
+    scoped with n = ReactiveState(0)
     show(
       <press
         on_click={|| {
@@ -211,14 +211,16 @@ fn an_event_can_wait() {
 
 type Todo(id: Int, title: String) derive Eq
 
-fn row(todo: use ReadState[Todo]) -> () uses { Lib.Canvas, Lib.Screen, Async } {
-  scoped with hits = Lib.State(0)
-  show(<press on_click={|| bump(hits)}>#{todo.get().title}#{hits.get()}</press>)
+fn hits[V: Immediate, H](todo: fn() -> Todo fails {} uses { V }) -> Node[V, { V, H }] {
+  part(|| {
+    scoped with hits = ReactiveState(0)
+    show(<press on_click={|| bump(hits)}>#{todo().title}#{hits.get()}</press>)
+  })
 }
 
 fn todos[V: Immediate, H]() -> Node[V, H] {
   part(|| {
-    scoped with all = Lib.State([Todo(1, "a"), Todo(2, "b"), Todo(3, "c")])
+    scoped with all = ReactiveState([Todo(1, "a"), Todo(2, "b"), Todo(3, "c")])
     show(
       <plain>
         <press on_click={|| all.update(|l| List.reverse(l))}>reverse</press>
@@ -229,7 +231,7 @@ fn todos[V: Immediate, H]() -> Node[V, H] {
         <press
           on_click={|| all.update(|l| List.append(l, [Todo(4, "d"), Todo(1, "again")]))}
         >add</press>
-        <each items={all.get()} key={|t| t.id} render={|t| row(t)} />
+        <each items={all.get()} key={|t| t.id} render={|t| row(<hits todo={t.get()} />)} />
       </plain>,
     )
   })
@@ -263,7 +265,7 @@ fn a_row_keeps_its_state_by_its_key() {
 
 fn half[V: Immediate, H]() -> Node[V, H] {
   part(|| {
-    scoped with n = Lib.State(0)
+    scoped with n = ReactiveState(0)
     Lib.memo(
       || n.get() / 2,
       |half| show(
@@ -294,7 +296,7 @@ fn what_reads_a_memo_is_drawn_when_the_result_changes() {
 
 fn field[V: Immediate, H]() -> Node[V, H] {
   part(|| {
-    scoped with draft = Lib.State("")
+    scoped with draft = ReactiveState("")
     show(
       <plain>
         <input class="" value={draft.get()} placeholder="name" on_input={|s| draft.set(s)} />
@@ -313,4 +315,155 @@ fn a_field_follows_and_sets_a_state() {
     page.click("clear")
     assert String.contains(page.html(), "value=\"\"")
   })
+}
+
+type Picked(id: Int, title: String, open: Bool) derive Eq
+
+## Rows without a state of their own: `chosen` is outside, and a row that is open has another tree.
+fn table[V: Immediate, H]() -> Node[V, { State[List[String]], H }] {
+  part(|| {
+    log <- State[List[String]]
+    scoped with all = ReactiveState(
+      [Picked(1, "a", False), Picked(2, "b", False), Picked(3, "c", False)],
+    )
+    scoped with chosen = ReactiveState(0)
+    show(
+      <plain>
+        <press on_click={|| all.update(|l| List.reverse(l))}>reverse</press>
+        <press on_click={|| all.update(|l| [Picked(9, "z", False), ..List.drop(l, 1)])}>swap</press>
+        <press on_click={|| all.set([])}>clear</press>
+        <each
+          items={all.get()}
+          key={|t| t.id}
+          render={|t| row(
+            <li class={if chosen.get() == t.get().id { "on" } else { "" }}>
+              <press on_click={|| chosen.set(t.get().id)}>pick #{t.get().title}</press>
+              {if t.get().open { <counter name={t.get().title} /> } else { text("-") }}
+              <press
+                on_click={|| {
+                  log.set(List.append(log.get(), [t.get().title]))
+                  id = t.get().id
+                  all.update(
+                    |l| List.map(l, |p| if p.id == id { Picked(open: !p.open, ..p) } else { p }),
+                  )
+                }}
+              >open #{t.get().title}</press>
+            </li>,
+          )}
+        />
+      </plain>,
+    )
+  })
+}
+
+fn list_items(html: String) -> String {
+  String.split(html, "clear</button>") match {
+    [_, rest] -> String.split(rest, B)
+      |> String.join("")
+      |> String.split("</button>")
+      |> String.join(" ")
+    _ -> html
+  }
+}
+
+@test
+fn rows_without_a_state() {
+  with State([]) {
+    Testing.page(|| table(), |page| {
+      page.click("pick b")
+      assert list_items(page.html())
+        == "<li>pick a -open a </li><li class=\"on\">pick b -open b </li><li>pick c -open c </li></div>"
+      page.click("pick c")
+      page.click("reverse")
+      assert list_items(page.html())
+        == "<li class=\"on\">pick c -open c </li><li>pick b -open b </li><li>pick a -open a </li></div>"
+      page.click("open b")
+      page.click("b0")
+      page.click("pick b")
+      assert list_items(page.html())
+        == "<li>pick c -open c </li><li class=\"on\">pick b b1 open b </li><li>pick a -open a </li></div>"
+      page.click("open b")
+      page.click("swap")
+      assert list_items(page.html())
+        == "<li>pick z -open z </li><li class=\"on\">pick b -open b </li><li>pick a -open a </li></div>"
+      page.click("open a")
+      page.click("clear")
+      assert list_items(page.html()) == "</div>"
+    })
+    log <- State[List[String]]
+    assert log.get() == ["b", "b", "a"]
+  }
+}
+
+## The row that is chosen has another button before "drop".
+fn choices() -> Node[{ State[Int] }, { State[Int], State[List[String]] }] {
+  part(|| {
+    chosen <- State[Int]
+    log <- State[List[String]]
+    say = |what| log.set(List.append(log.get(), [what]))
+    show(
+      <ul class="">
+        <each
+          items={[1, 2]}
+          key={|n| n}
+          render={|n| row(
+            <li class="">
+              {if chosen.get() == n.get() {
+                <press on_click={|| say("keep #{n.get()}")}>keep #{n.get()}</press>
+              } else {
+                text("")
+              }}
+              <press on_click={|| say("drop #{n.get()}")}>drop #{n.get()}</press>
+            </li>,
+          )}
+        />
+      </ul>,
+    )
+  })
+}
+
+@external(js, "../src/kernel.mjs", "detached")
+fn detached() -> Lib.Place
+
+@external(js, "../src/kernel.mjs", "settled")
+suspend fn settled() -> ()
+
+@external(js, "../src/kernel.mjs", "fire")
+fn fire(place: Lib.Place, name: String, label: String, value: String) -> Bool
+
+## A page that does not wait before a click.
+effect Hasty {
+  fn place() -> Lib.Place
+  fn click(at: Lib.Place, label: String) -> Bool
+  suspend fn settled() -> ()
+}
+
+handler HastyPage: Hasty {
+  fn place() { detached() }
+  fn click(at, label) { fire(at, "click", label, "") }
+  fn settled() { settled() }
+}
+
+@test
+fn a_click_on_a_row_that_is_about_to_be_drawn_again() {
+  with State([]), ReactiveState(0), page = HastyPage, tasks = Tasks() {
+    chosen <- State[Int]
+    log <- State[List[String]]
+    place = page.place()
+    tasks.start(|| Lib.mount_at(place, || choices()))
+    page.settled()
+    # The other row is drawn after the click, which runs once.
+    chosen.set(1)
+    assert page.click(place, "drop 2")
+    page.settled()
+    assert log.get() == ["drop 2"]
+    # The tree of the row is another one by then, so there is nothing that was clicked.
+    chosen.set(2)
+    assert page.click(place, "drop 2")
+    page.settled()
+    assert log.get() == ["drop 2"]
+    assert page.click(place, "drop 2")
+    page.settled()
+    assert log.get() == ["drop 2", "drop 2"]
+  }
 }
