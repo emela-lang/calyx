@@ -1021,3 +1021,44 @@ pub fn mount_at[V: Immediate, H](place: Place, node: fn() -> Node[V, H] fails {}
   uses { Async, Io, V, H } {
   run(place, || show(node()))
 }
+
+# Pages that are not in a browser.
+
+## An element that another library made, to show a page in: a value of its host. What `kernel.mjs`
+## uses of it and of the nodes that its `ownerDocument` makes is a part of the DOM:
+##
+## - Of the document: `createElement`, `createElementNS` and `createTextNode`.
+## - Of a node: `ownerDocument`, `nodeType`, `parentNode`, `firstChild`, `lastChild`,
+##   `previousSibling`, `nextSibling`, `insertBefore`, `remove` and `textContent = ""`.
+## - Of a text: `data`. Of an element: `setAttribute`, `removeAttribute`, `addEventListener`, and
+##   the properties `value` and `checked`.
+@external
+pub type Root
+
+@external(js, "./kernel.mjs", "rootPlace")
+fn js_root_place(root: Root) -> Place
+
+@external(js, "./kernel.mjs", "drawn")
+suspend fn js_drawn(ms: Int) -> ()
+
+dyn handler RootPage(root: Root) -> Page {
+  provide {
+    fn root() { js_root_place(root) }
+  }
+}
+
+## `mount`, in an element that another library made.
+pub fn mount_on[V: Immediate, H](root: Root, node: fn() -> Node[V, H] fails {} uses { V }) -> ()
+  uses { Async, Io, V, H } {
+  with page = RootPage(root) { mount_at(page.root(), node) }
+}
+
+## Tells when what an event changed is on the page.
+pub effect Drawing {
+  ## Waits until nothing is left to draw, for `ms` milliseconds at most.
+  suspend fn wait(ms: Int) -> ()
+}
+
+pub handler PageDrawing: Drawing {
+  fn wait(ms) { js_drawn(ms) }
+}

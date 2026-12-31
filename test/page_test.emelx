@@ -3,6 +3,8 @@ import Std.State.{State}
 import Std.Task.{Tasks}
 import Lib
 import Lib.{
+  PageDrawing,
+  Root,
   Fragment,
   fragment,
   ReactiveState,
@@ -541,4 +543,39 @@ fn a_row_that_is_drawn_again_in_part_is_as_a_new_one() {
     })
     ()
   })
+}
+
+@external(js, "./root.mjs", "root")
+fn js_root() -> Root
+
+@external(js, "./root.mjs", "show")
+fn js_show(root: Root) -> String
+
+@external(js, "./root.mjs", "click")
+fn js_click(root: Root) -> ()
+
+effect Roots {
+  fn new() -> Root
+  fn show(root: Root) -> String
+  fn click(root: Root) -> ()
+}
+
+handler HostRoots: Roots {
+  fn new() { js_root() }
+  fn show(root) { js_show(root) }
+  fn click(root) { js_click(root) }
+}
+
+## The nodes are made by the document of the root: `root.mjs` counts those that it made.
+@test
+fn a_page_is_shown_in_an_element_of_another_document() {
+  with roots = HostRoots, drawing = PageDrawing, tasks = Tasks() {
+    root = roots.new()
+    tasks.start(|| Lib.mount_on(root, || counter(|| "n")))
+    drawing.wait(1000)
+    assert roots.show(root) == "button(n0)"
+    roots.click(root)
+    drawing.wait(1000)
+    assert roots.show(root) == "button(n1)"
+  }
 }

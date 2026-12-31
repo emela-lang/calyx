@@ -1,6 +1,7 @@
 // The host side of Calyx: the page, which computation read which state, and which component is
-// to be told about it. It works on `document`, or on a small document of its own where there is
-// none (Node.js, `emela test`).
+// to be told about it. It works on the document of the element that it is given: that of the page,
+// one that another library made (`rootPlace`), or a small one of its own where there is none
+// (`emela test`).
 //
 // A place is where nodes are put: an element, or a region, the nodes between two empty texts.
 // Regions form a tree. Clearing one drops everything below it: nodes, readers and components.
@@ -67,6 +68,9 @@ const doc = globalThis.document ?? {
   createTextNode: (data) => new FakeNode(null, data),
 };
 
+// Nodes are made by the document that the ones around them are of. That of `FakeNode` is `doc`.
+const documentOf = (node) => node.ownerDocument ?? doc;
+
 // Places.
 
 class Place {
@@ -93,7 +97,7 @@ const regionOf = (place) => (place.regions === undefined ? place.owner : place);
 
 const put = (place, node) => place.node.insertBefore(node, place.end);
 
-const rootPlace = (node) => new Place(node, null, null, null, false);
+export const rootPlace = (node) => new Place(node, null, null, null, false);
 
 export function root() {
   return rootPlace(doc.getElementById?.("app") ?? doc.body ?? doc.createElement("div"));
@@ -103,19 +107,20 @@ export const detached = () => rootPlace(doc.createElement("div"));
 
 export function element(place, tag) {
   const svg = tag === "svg" || (place.svg && tag !== "foreignObject");
-  const node = svg ? doc.createElementNS(SVG, tag) : doc.createElement(tag);
+  const d = documentOf(place.node);
+  const node = svg ? d.createElementNS(SVG, tag) : d.createElement(tag);
   put(place, node);
   return new Place(node, null, null, regionOf(place), svg);
 }
 
 export function text(place, value) {
-  put(place, doc.createTextNode(value));
+  put(place, documentOf(place.node).createTextNode(value));
 }
 
 export function region(place) {
   const owner = regionOf(place);
-  const start = doc.createTextNode("");
-  const end = doc.createTextNode("");
+  const start = documentOf(place.node).createTextNode("");
+  const end = documentOf(place.node).createTextNode("");
   put(place, start);
   put(place, end);
   const made = new Place(place.node, start, end, owner, place.svg);
@@ -197,7 +202,7 @@ export function clearRows(list) {
 export function setText(region, value) {
   if (region.text === null) {
     const ids = clear(region);
-    region.text = doc.createTextNode(value);
+    region.text = documentOf(region.node).createTextNode(value);
     put(region, region.text);
     return ids;
   }
@@ -315,8 +320,8 @@ export function endRow(r) {
     r.last = first;
   } else {
     // What is in it can come and go, so its ends are marked.
-    const start = doc.createTextNode("");
-    const end = doc.createTextNode("");
+    const start = documentOf(parent).createTextNode("");
+    const end = documentOf(parent).createTextNode("");
     parent.insertBefore(start, r.last === null ? parent.firstChild : r.last.nextSibling);
     parent.insertBefore(end, before);
     r.first = start;
@@ -360,7 +365,8 @@ export function rowOpen(tag) {
     return todo;
   }
   const svg = tag === "svg" || r.svg || parent.namespaceURI === SVG;
-  const node = svg ? doc.createElementNS(SVG, tag) : doc.createElement(tag);
+  const d = documentOf(parent);
+  const node = svg ? d.createElementNS(SVG, tag) : d.createElement(tag);
   putInRow(node);
   parents.push(parent);
   parent = node;
@@ -419,7 +425,7 @@ export function rowText(value) {
     r.at += 2;
     return;
   }
-  const node = doc.createTextNode(value);
+  const node = documentOf(parent).createTextNode(value);
   putInRow(node);
   r.slots.push(node, value);
 }
@@ -479,8 +485,8 @@ export function rowPart() {
     return;
   }
   r.slots.push(SUB);
-  const start = doc.createTextNode("");
-  const end = doc.createTextNode("");
+  const start = documentOf(parent).createTextNode("");
+  const end = documentOf(parent).createTextNode("");
   putInRow(start);
   putInRow(end);
   r.regions ??= new Set();
@@ -856,6 +862,19 @@ function oldest() {
 }
 
 // Tests.
+
+// Waits until the page is drawn, for `ms` at most.
+export function drawn(ms, signal) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const end = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", end, { once: true });
+    settled().then(end);
+  });
+}
 
 // Waits until nothing is left to draw.
 export async function settled() {

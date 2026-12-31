@@ -56,6 +56,7 @@ With `keyed`, what the old component opened is closed before the new one opens a
 | `<each items={...} key={...} render={\|x\| row(...)} />` | A row for each item, kept by its key. A row is not a component: what has a state is a `part` in it |
 | `Calyx.mount(\|\| app())` | Shows it in the element with the id `app` |
 | `Calyx.Html` | The elements |
+| `Calyx.mount_on(root, \|\| app())` | Shows it in an element that another library made, such as that of a terminal |
 | `Calyx.Testing.page(\|\| app(), \|page\| ...)` | Clicks and types in a test, without a browser |
 
 `examples/todo` is an app with all of it.
