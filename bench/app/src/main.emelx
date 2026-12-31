@@ -127,7 +127,7 @@ fn app[V: Immediate, H]() -> Node[V, H] {
       <div class="container">
         <div class="jumbotron">
           <div class="row">
-            <div class="col-md-6"><h1 class="">Calyx</h1></div>
+            <div class="col-md-6"><h1>Calyx</h1></div>
             <div class="col-md-6">
               <div class="row">
                 <action id="run" on_click={|| rows.set(more(1000))}>Create 1,000 rows</action>
@@ -147,7 +147,7 @@ fn app[V: Immediate, H]() -> Node[V, H] {
           </div>
         </div>
         <table class="table table-hover table-striped test-data">
-          <tbody class="">
+          <tbody>
             <each
               items={rows.get()}
               key={|r| r.id}

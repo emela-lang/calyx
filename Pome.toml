@@ -8,4 +8,5 @@ license = "MIT"
 [experimental]
 markup = true
 scoped-with = true
+default-arguments = true
 dyn-handler = true

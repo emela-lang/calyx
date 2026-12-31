@@ -1,8 +1,8 @@
 # Calyx
 
 A library for reactive pages in [Emela](https://github.com/emela-lang/emela). Experimental: it needs
-emela 0.30.0, its experimental features `markup` and `scoped-with`, and the JS target, and any
-version may change how it is used.
+emela 0.30.0, its experimental features `markup`, `scoped-with` and `default-arguments`, and the JS
+target, and any version may change how it is used.
 
 ```emela
 import Calyx
@@ -13,7 +13,7 @@ import Std.State.{State}
 fn counter[V: Immediate, H]() -> Node[V, H] {
   part(|| {
     scoped with count = ReactiveState(0)
-    show(<button class="" disabled={False} on_click={|| bump(count)}>#{count.get()}</button>)
+    show(<button on_click={|| bump(count)}>#{count.get()}</button>)
   })
 }
 
@@ -74,6 +74,7 @@ allow = ["github.com/emela-lang/calyx"]
 [experimental]
 markup = true
 scoped-with = true
+default-arguments = true
 ```
 
 ## Mind
@@ -83,7 +84,8 @@ scoped-with = true
   written, also with the same value. `<when>` and `<keyed>` do not.
 - Writing a state while the page is drawn is a defect.
 - An `<input>` keeps what was typed also when its `on_input` does not write it.
-- Every attribute of an element has to be written, until emela has default values of parameters.
+- `class`, `disabled` and `placeholder` can be left out. That takes `default-arguments` in the
+  `Pome.toml` of the app too: without it, every attribute has to be written.
 - A defect in an event ends the page.
 
 ## Tests

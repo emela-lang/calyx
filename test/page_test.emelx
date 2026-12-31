@@ -312,7 +312,7 @@ fn field[V: Immediate, H]() -> Node[V, H] {
     scoped with draft = ReactiveState("")
     show(
       <plain>
-        <input class="" value={draft.get()} placeholder="name" on_input={|s| draft.set(s)} />
+        <input value={draft.get()} placeholder="name" on_input={|s| draft.set(s)} />
         <press on_click={|| draft.set("")}>clear</press>
         hello #{draft.get()}
       </plain>,
@@ -415,12 +415,12 @@ fn choices() -> Node[{ State[Int] }, { State[Int], State[List[String]] }] {
     log <- State[List[String]]
     say = |what| log.set(List.append(log.get(), [what]))
     show(
-      <ul class="">
+      <ul>
         <each
           items={[1, 2]}
           key={|n| n}
           render={|n| row(
-            <li class="">
+            <li>
               {if chosen.get() == n.get() {
                 <press on_click={|| say("keep #{n.get()}")}>keep #{n.get()}</press>
               } else {
@@ -483,7 +483,7 @@ fn a_click_on_a_row_that_is_about_to_be_drawn_again() {
 
 ## The child that calls these reads the state, and what is in them does not.
 fn read_once[V: Immediate, H](b: Int) -> Node[V, H] {
-  <li class={"r#{b}"}><li class="">#{b}</li></li>
+  <li class={"r#{b}"}><li>#{b}</li></li>
 }
 
 fn several[V: Immediate, H](c: Int) -> Node[V, H] {
@@ -505,15 +505,13 @@ fn deep[V: Immediate, H](a0: Int, b0: Int, c0: Int) -> Node[V, H] {
           key={|n| n}
           render={|n| row(
             <ul class={if a.get() == n.get() { "a" } else { "" }}>
-              <li class="">#{n.get()}</li>
+              <li>#{n.get()}</li>
               <li class={"c#{c.get()}"}>
                 <plain><press on_click={|| ()}>-#{b.get()}</press></plain>
                 <li class={"b#{b.get()}"}></li>
               </li>
               {if b.get() % 3 == 2 { text("two") } else { <li class="odd">#{a.get()}</li> }}
-              {Fragment(
-                if c.get() == 0 { [] } else { [|| text("c#{c.get()}"), || <li class="">f</li>] },
-              )}
+              {Fragment(if c.get() == 0 { [] } else { [|| text("c#{c.get()}"), || <li>f</li>] })}
               <li class={if a.get() == n.get() { "a" } else { "" }}>#{a.get() + c.get()}</li>
               {read_once(b.get())}
               {Fragment([|| text("f#{a.get()}")])}
